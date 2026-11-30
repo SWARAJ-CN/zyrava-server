@@ -60,7 +60,7 @@ export function attachRealtime(httpServer) {
     const userId = socket.data.userId;
     socket.join(userRoom(userId));
 
-    presenceSnapshot(socket);
+    void presenceSnapshot(socket).catch(() => {});
 
     // A second tab opening is not the person coming online; only the first is.
     if (addSocket(userId, socket.id)) {

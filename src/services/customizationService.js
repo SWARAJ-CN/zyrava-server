@@ -4,7 +4,7 @@ import { Customization } from "../models/Customization.js";
 import { publicCustomization } from "../models/customizationFields.js";
 import {
   accountExperience,
-  PERSONAL_ACCOUNT_EMAIL,
+  communityUserFilter,
 } from "./accountExperience.js";
 import { AppError } from "../utils/http.js";
 
@@ -13,7 +13,7 @@ import { normalizePhone } from "../validators/auth.js";
 
 export async function assertCustomizer(id, session = null) {
   const user = await User.findById(id)
-    .select("name email phone customization")
+    .select("name email phone personalAccount customization")
     .session(session)
     .lean();
   if (!user) throw new AppError(404, "Account not found.");
@@ -21,12 +21,12 @@ export async function assertCustomizer(id, session = null) {
     throw new AppError(403, "This account has a reserved personal experience.");
   return user;
 }
-export async function recipient(id, session = null) {
+export async function recipient(id, session = null, discovery = false) {
   const user = await User.findById(id)
-    .select("name email phone")
+    .select("name email phone personalAccount hidePublicProfile")
     .session(session)
     .lean();
-  if (!user || accountExperience(user) !== "standard")
+  if (!user || (discovery && user.hidePublicProfile) || accountExperience(user) !== "standard")
     throw new AppError(404, "Recipient not found.");
   return user;
 }
@@ -39,10 +39,11 @@ export async function searchRecipients(userId, query) {
   if (/^\d{3,15}$/.test(phoneQuery))
     filters.push({ phone: new RegExp(phoneQuery) });
   const users = await User.find({
-    email: mongoose.trusted({ $ne: PERSONAL_ACCOUNT_EMAIL }),
+    ...communityUserFilter(),
+    hidePublicProfile: mongoose.trusted({ $ne: true }),
     $or: filters,
   })
-    .select("name email phone")
+    .select("name email phone personalAccount")
     .sort({ name: 1, _id: 1 })
     .limit(8)
     .lean();
@@ -74,8 +75,8 @@ export async function readCustomizations(userId) {
   })
     .sort({ updatedAt: -1 })
     .limit(100)
-    .populate("creator", "name email phone")
-    .populate("recipient", "name email phone")
+    .populate("creator", "name email phone personalAccount")
+    .populate("recipient", "name email phone personalAccount")
     .lean();
   const designs = rows.map(designView).filter(Boolean);
   return {
@@ -112,15 +113,15 @@ async function applyDesign(userId, design, creator, session = null) {
       : null,
   };
   await User.updateOne(
-    { _id: userId, email: mongoose.trusted({ $ne: PERSONAL_ACCOUNT_EMAIL }) },
+    { _id: userId, ...communityUserFilter() },
     { $set: { customization: snapshot } },
     { session },
   );
 }
-export async function persistCustomization(userId, input, session = null) {
+export async function persistCustomization(userId, input, session = null, discovery = false) {
   const creator = await assertCustomizer(userId, session);
-  await recipient(input.recipientId, session);
   const self = String(userId) === input.recipientId;
+  await recipient(input.recipientId, session, discovery && !self);
   // One editable proposal per creator/recipient pair. Editing a sent design
   // never changes an already accepted snapshot without the recipient applying it.
   const design = await Customization.findOneAndUpdate(
@@ -139,7 +140,7 @@ export async function persistCustomization(userId, input, session = null) {
 }
 // Customization is free; gifting still requires the recipient to accept.
 export async function saveCustomization(userId, input) {
-  await persistCustomization(userId, input);
+  await persistCustomization(userId, input, null, true);
   return readCustomizations(userId);
 }
 export async function respondCustomization(userId, id, accept, updatedAt) {

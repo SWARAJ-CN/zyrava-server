@@ -52,7 +52,7 @@ export function createDonationOrder(userId, input) {
 }
 async function createPurchase(userId, input, donation) {
   await assertCustomizer(userId);
-  if (!donation) await recipient(input.recipientId);
+  if (!donation) await recipient(input.recipientId, null, String(userId) !== input.recipientId);
   const pricing = await paymentSettings.get();
   let purchase = await CustomizationPurchase.findOne({
     user: userId,

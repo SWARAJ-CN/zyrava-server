@@ -133,3 +133,26 @@ test('socket authentication rejects the private account before presence registra
     assert.equal(normalError,undefined);
   } finally { await new Promise(resolve=>io.close(resolve)); }
 });
+
+test('visibility switches exclude listeners from discovery, requests and presence while retaining private threads', async t => {
+  database(t);
+  const { addSocket, removeSocket } = await import('../src/realtime/presence.js');
+  addSocket(b, 'test');
+  t.after(() => removeSocket(b, 'test'));
+  const listener = users.find(user => user._id === b);
+  for (const key of ['hideFromChat', 'hidePublicProfile']) {
+    listener[key] = true;
+    try {
+      assert.deepEqual(await community.listPeople(a, listener.name), []);
+      assert.deepEqual(await community.visibleOnlineIds(), []);
+      await assert.rejects(community.sendRequest(a, b), { status: 404 });
+      const thread = await community.conversationSummaryFor(a, publicThread);
+      assert.equal(thread.user.name, listener.name);
+      assert.equal(thread.user.online, false);
+      assert.equal(thread.user.lastSeenAt, null);
+    } finally {
+      delete listener[key];
+    }
+  }
+  assert.deepEqual(await community.visibleOnlineIds(), [b]);
+});

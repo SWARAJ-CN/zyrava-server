@@ -9,7 +9,7 @@ import {
   signAccessToken,
 } from "../utils/tokens.js";
 import { normalizePhone } from "../validators/auth.js";
-import { accountExperience } from "./accountExperience.js";
+import { accountExperience, PERSONAL_ACCOUNT_EMAIL } from "./accountExperience.js";
 
 import { publicCustomization } from "../models/customizationFields.js";
 
@@ -21,6 +21,8 @@ function publicUser(user) {
   return {
     id: String(user._id),
     name: user.name ?? null,
+    hidePublicProfile: user.hidePublicProfile === true,
+    hideFromChat: user.hideFromChat === true,
     avatarUrl: user.avatar?.url ?? null,
     email: user.email ?? null,
     phone: user.phone ?? null,
@@ -56,6 +58,9 @@ export async function registerAccount(input, meta) {
   const email = input.email;
   const phone = input.phone;
 
+  if (email === PERSONAL_ACCOUNT_EMAIL) {
+    throw new AppError(409, "This email address is reserved.");
+  }
   const existing = await User.exists({
     $or: [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])],
   });
@@ -121,7 +126,21 @@ export async function revokeSession(refreshToken) {
 }
 
 export async function findUser(userId) {
-  const user = await User.findById(userId).select("name email phone createdAt customization").lean();
+  const user = await User.findById(userId).select("name avatar email phone createdAt customization hidePublicProfile hideFromChat personalAccount").lean();
   if (!user) throw new AppError(404, "Account not found.");
   return publicUser(user);
+}
+
+export async function updateAccountSettings(userId, { currentPassword, ...changes }) {
+  if (changes.email !== undefined) {
+    const user = await User.findById(userId).select("+passwordHash email personalAccount");
+    if (!user) throw new AppError(404, "Account not found.");
+    if (!currentPassword || !await bcrypt.compare(currentPassword, user.passwordHash)) {
+      throw new AppError(422, "Enter your current password to change your email.");
+    }
+    if (accountExperience(user) === "brown-burgundy") changes.personalAccount = true;
+    else if (changes.email === PERSONAL_ACCOUNT_EMAIL) throw new AppError(409, "This email address is reserved.");
+  }
+  await User.updateOne({ _id: userId }, { $set: changes }, { runValidators: true });
+  return findUser(userId);
 }

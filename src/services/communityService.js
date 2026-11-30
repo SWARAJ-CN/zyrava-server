@@ -7,7 +7,7 @@ import { Conversation } from "../models/Conversation.js";
 import { Message } from "../models/Message.js";
 import { User } from "../models/User.js";
 import { AppError } from "../utils/http.js";
-import { isOnline, onlineCount } from "../realtime/presence.js";
+import { isOnline, onlineUserIds } from "../realtime/presence.js";
 import { communityUserFilter, hiddenCommunityIds } from "./accountExperience.js";
 
 const MAX_MESSAGE = 2000;
@@ -27,8 +27,8 @@ function person(user) {
     id: asId(user._id ?? user.id),
     name: user.name?.trim() || "Music lover",
     avatarUrl: user.avatar?.url ?? null,
-    lastSeenAt: user.lastSeenAt ?? null,
-    online: isOnline(user._id ?? user.id),
+    lastSeenAt: user.hideFromChat || user.hidePublicProfile ? null : user.lastSeenAt ?? null,
+    online: !user.hideFromChat && !user.hidePublicProfile && isOnline(user._id ?? user.id),
   };
 }
 
@@ -75,7 +75,7 @@ async function usersByIds(ids) {
   if (!ids.length) return new Map();
   // The connection sanitizes filters, so an operator here is declared trusted.
   const rows = await User.find({ _id: mongoose.trusted({ $in: ids }), ...communityUserFilter() })
-    .select("name lastSeenAt avatar")
+    .select("name lastSeenAt avatar hideFromChat hidePublicProfile")
     .lean();
   return new Map(rows.map((row) => [asId(row._id), row]));
 }
@@ -119,10 +119,29 @@ async function conversationSummary(conversation, viewerId, otherUser, unread = 0
   };
 }
 
+function discoverablePeople() {
+  return {
+    ...communityUserFilter(),
+    hidePublicProfile: mongoose.trusted({ $ne: true }),
+    hideFromChat: mongoose.trusted({ $ne: true }),
+  };
+}
+
+export async function visibleOnlineIds() {
+  const ids = onlineUserIds();
+  if (!ids.length) return [];
+  const rows = await User.find({ _id: mongoose.trusted({ $in: ids }), ...discoverablePeople() }).select("_id").lean();
+  return rows.map(row => asId(row._id)).filter(isOnline);
+}
+
+export function publiclyVisible(userId) {
+  return User.exists({ _id: userId, ...discoverablePeople() });
+}
+
 /** People you can ask to chat with, with the current relationship attached. */
 export async function listPeople(viewerId, query = "") {
   // The connection sanitizes filters, so an operator here is declared trusted.
-  const filter = { _id: mongoose.trusted({ $ne: viewerId }), ...communityUserFilter() };
+  const filter = { _id: mongoose.trusted({ $ne: viewerId }), ...discoverablePeople() };
   const trimmed = query.trim().slice(0, 80);
   if (trimmed) {
     const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -131,7 +150,7 @@ export async function listPeople(viewerId, query = "") {
   }
 
   const users = await User.find(filter)
-    .select("name lastSeenAt avatar")
+    .select("name lastSeenAt avatar hideFromChat hidePublicProfile")
     .sort({ lastSeenAt: -1, name: 1 })
     .limit(60)
     .lean();
@@ -213,8 +232,8 @@ export async function sendRequest(viewerId, targetId) {
     throw new AppError(400, "You cannot send a chat request to yourself.");
   }
   const [target, viewer] = await Promise.all([
-    User.findOne({ _id: targetId, ...communityUserFilter() }).select("name lastSeenAt avatar").lean(),
-    User.findOne({ _id: viewerId, ...communityUserFilter() }).select("name lastSeenAt avatar").lean(),
+    User.findOne({ _id: targetId, ...discoverablePeople() }).select("name lastSeenAt avatar hideFromChat hidePublicProfile").lean(),
+    User.findOne({ _id: viewerId, ...communityUserFilter() }).select("name lastSeenAt avatar hideFromChat hidePublicProfile").lean(),
   ]);
   if (!target || !viewer) throw new AppError(404, "That listener no longer exists.");
 
@@ -279,8 +298,8 @@ export async function respondRequest(viewerId, requestId, accept) {
   if (!request) throw new AppError(404, "That request is no longer waiting.");
 
   const [viewer, requester] = await Promise.all([
-    User.findOne({ _id: viewerId, ...communityUserFilter() }).select("name lastSeenAt avatar").lean(),
-    User.findOne({ _id: request.from, ...communityUserFilter() }).select("name lastSeenAt avatar").lean(),
+    User.findOne({ _id: viewerId, ...communityUserFilter() }).select("name lastSeenAt avatar hideFromChat hidePublicProfile").lean(),
+    User.findOne({ _id: request.from, ...communityUserFilter() }).select("name lastSeenAt avatar hideFromChat hidePublicProfile").lean(),
   ]);
   if (!viewer || !requester) throw new AppError(404, "That listener no longer exists.");
 
@@ -499,11 +518,12 @@ export async function unreadTotal(viewerId) {
 
 export async function summary(viewerId) {
   const hidden = await hiddenCommunityIds();
-  const [unread, requests] = await Promise.all([
+  const [online, unread, requests] = await Promise.all([
+    visibleOnlineIds(),
     unreadTotal(viewerId),
     ChatRequest.countDocuments({ to: viewerId, status: "pending", from: mongoose.trusted({ $nin: hidden }) }),
   ]);
-  return { unread, requests, online: onlineCount() };
+  return { unread, requests, online: online.length };
 }
 
 /** Message shape shared by the REST routes and the socket, for every viewer. */
@@ -535,7 +555,7 @@ export async function conversationPeers(conversationId, viewerId) {
 
 /** A profile by id, in the same shape every other list returns. */
 export async function personView(userId) {
-  const user = await User.findOne({ _id: userId, ...communityUserFilter() }).select("name lastSeenAt avatar").lean();
+  const user = await User.findOne({ _id: userId, ...communityUserFilter() }).select("name lastSeenAt avatar hideFromChat hidePublicProfile").lean();
   return user ? person(user) : null;
 }
 

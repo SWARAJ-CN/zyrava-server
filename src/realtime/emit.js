@@ -1,9 +1,9 @@
 import { broadcastAll, emitToUser, emitToUsers } from "./rooms.js";
 import {
   conversationSummaryFor, messageViewFor,
-  personView,
+  personView, publiclyVisible, visibleOnlineIds,
 } from "../services/communityService.js";
-import { isOnline, onlineUserIds } from "./presence.js";
+import { isOnline } from "./presence.js";
 
 const asId = (value) => String(value ?? "");
 
@@ -18,12 +18,13 @@ const asId = (value) => String(value ?? "");
  */
 
 /** What is already online when this tab opens, so the lists start truthful. */
-export function presenceSnapshot(socket) {
-  socket.emit("presence:init", { online: onlineUserIds() });
+export async function presenceSnapshot(socket) {
+  socket.emit("presence:init", { online: await visibleOnlineIds() });
 }
 
 /** Tell the room that a listener came or went. */
-export function presenceChanged(userId, lastSeenAt) {
+export async function presenceChanged(userId, lastSeenAt) {
+  if (!await publiclyVisible(userId)) return;
   broadcastAll("presence:update", {
     userId: asId(userId),
     online: isOnline(userId),

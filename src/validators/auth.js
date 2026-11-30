@@ -5,7 +5,7 @@ export function normalizePhone(value) {
   return value.replace(/[\s()\-.]/g, "");
 }
 
-const emailField = z
+export const emailField = z
   .string()
   .trim()
   .toLowerCase()
@@ -29,11 +29,13 @@ const passwordField = z
   .regex(/[A-Za-z]/, "Include at least one letter.")
   .regex(/\d/, "Include at least one number.");
 
+export const nameField = z.string().trim().min(2, "Name is too short.").max(80);
+
 export const registerSchema = z
   .object({
     body: z
       .object({
-        name: z.string().trim().min(2, "Name is too short.").max(80).optional(),
+        name: nameField.optional(),
         email: emailField.optional(),
         phone: phoneField.optional(),
         password: passwordField,

@@ -92,3 +92,43 @@ test("retired email verification and recovery endpoints no longer exist", async 
     assert.equal(response.status, 404);
   }
 });
+
+test("profile reads return the saved avatar and legacy visibility defaults", async t => {
+  const row = { _id: "111111111111111111111111", avatar: { url: "https://example.test/photo" } };
+  t.mock.method(User, "findById", () => ({
+    select(fields) {
+      const selected = { _id: row._id };
+      for (const key of fields.split(" ")) selected[key] = row[key];
+      return { lean: async () => selected };
+    },
+  }));
+  const profile = await auth.findUser(row._id);
+  assert.equal(profile.avatarUrl, row.avatar.url);
+  assert.equal(profile.hidePublicProfile, false);
+  assert.equal(profile.hideFromChat, false);
+});
+
+test("email changes require the password and survive the next login", async t => {
+  const { users } = fixture(t);
+  const id = users[0]._id;
+  const changes = { email: "changed@example.com", name: "New name", hideFromChat: true };
+  await assert.rejects(auth.updateAccountSettings(id, { ...changes, currentPassword: "wrong" }), { status: 422 });
+  assert.equal(users[0].name, undefined);
+  const profile = await auth.updateAccountSettings(id, { ...changes, currentPassword: "password123" });
+  assert.equal(profile.email, changes.email);
+  assert.equal(profile.name, changes.name);
+  assert.equal(profile.hideFromChat, true);
+  assert.equal(users[0].currentPassword, undefined);
+  const session = await auth.loginAccount({ identifier: changes.email, password: "password123" }, meta);
+  assert.deepEqual(session.user, profile);
+  await assert.rejects(auth.loginAccount({ identifier: "listener@example.com", password: "password123" }, meta), { status: 401 });
+});
+
+test("changing the reserved account’s email preserves its restrictions", async t => {
+  const { users } = fixture(t);
+  const { PERSONAL_ACCOUNT_EMAIL } = await import("../src/services/accountExperience.js");
+  users[0].email = PERSONAL_ACCOUNT_EMAIL;
+  const profile = await auth.updateAccountSettings(users[0]._id, { email: "new@example.com", currentPassword: "password123" });
+  assert.equal(profile.experience, "brown-burgundy");
+  await assert.rejects(auth.updateAccountSettings(users[1]._id, { email: PERSONAL_ACCOUNT_EMAIL, currentPassword: "password123" }), { status: 409 });
+});

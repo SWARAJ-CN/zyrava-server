@@ -381,3 +381,14 @@ test("occasion templates accept all bundled animations, preserve legacy designs 
     );
   }
 });
+
+test("gift discovery honors public profile visibility independently of chat visibility", async t => {
+  const { users } = database(t);
+  const listener = users.find(user => user._id === b);
+  listener.hideFromChat = true;
+  assert.deepEqual((await service.searchRecipients(a, listener.name)).map(person => person.id), [b]);
+  listener.hidePublicProfile = true;
+  assert.deepEqual(await service.searchRecipients(a, listener.email), []);
+  await assert.rejects(service.saveCustomization(a, { recipientId: b, config }), { status: 404 });
+  await service.saveCustomization(b, { recipientId: b, config });
+});
