@@ -273,13 +273,15 @@ export async function sendRequest(viewerId, targetId) {
 
   const forward = await ChatRequest.findOne({ from: viewerId, to: targetId });
   if (forward) {
-    if (forward.status !== "pending") {
+    const newlyRequested = forward.status !== "pending";
+    if (newlyRequested) {
       forward.status = "pending";
       forward.respondedAt = null;
       await forward.save();
     }
     return {
       status: "pending",
+      newlyRequested,
       request: requestItem(forward, target, "outgoing"),
       to: person(target),
       from: person(viewer),
@@ -289,6 +291,7 @@ export async function sendRequest(viewerId, targetId) {
   const request = await ChatRequest.create({ from: viewerId, to: targetId });
   return {
     status: "pending",
+    newlyRequested: true,
     request: requestItem(request, target, "outgoing"),
     to: person(target),
     from: person(viewer),

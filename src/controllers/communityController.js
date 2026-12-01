@@ -40,7 +40,7 @@ export const sendRequest = asyncHandler(async (req, res) => {
     await push.requestReceived(
       targetId,
       { _id: result.request.id, createdAt: result.request.createdAt },
-      req.userId
+      req.userId, result.newlyRequested
     );
   } else if (result.conversation) {
     // Mutual ask: both sides gain the thread at the same moment.

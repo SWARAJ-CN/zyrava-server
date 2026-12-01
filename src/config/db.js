@@ -1,3 +1,4 @@
+import { PushDevice } from "../models/PushDevice.js";
 import mongoose from "mongoose";
 import { AppearanceSettings } from "../models/AppearanceSettings.js";
 import { env } from "./env.js";
@@ -45,6 +46,7 @@ export async function connectDb() {
     await Promise.all([
       AppearanceSettings.init(),
       User.init(),
+      PushDevice.init(),
       Customization.init(),
       CustomizationPurchase.init(),
       PaymentSettings.init(),

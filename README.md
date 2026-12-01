@@ -271,3 +271,9 @@ message persistence, retry behavior, optimized URLs, and cancellation cleanup.
 
 `node --test tests/chat-actions.test.js` exercises permissions, edit deadlines,
 reactions, replies, private deletion/clearing, blocks, and 100 MB media limits.
+
+### Web Push
+
+The API keeps a stable VAPID signing key pair in MongoDB and returns only the public key to browsers. Keep the push identity collection in database backups. Set `VAPID_SUBJECT` to a public HTTPS contact URL or a mailto address to override the default ZYRAVA website. Push requires HTTPS (or localhost) and user permission on each device. On iOS, enable it inside the installed Home Screen app.
+
+The server sends encrypted notifications for chat activity and listening reminders. Guest subscriptions receive only listening reminders. A running API worker checks due reminders and pending broadcasts every 30 seconds. A sleeping host resumes them when it wakes. The admin header's **Send test push** targets registered accounts' subscribed devices. Its result counts push-service acceptances, expired endpoints and failures.

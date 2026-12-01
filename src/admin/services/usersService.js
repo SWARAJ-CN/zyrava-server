@@ -1,3 +1,4 @@
+import { PushDevice } from "../../models/PushDevice.js";
 import {
   escapeRegex,
   historyEvents,
@@ -400,6 +401,7 @@ export async function deleteUser(id, confirm) {
     playlists().deleteMany({ user: uid }),
     historyEvents().deleteMany({ user: uid }),
     knownSongs().deleteMany({ user: uid }),
+    PushDevice.deleteMany({ user: uid }),
   ]);
 
   const removedUser = await users().deleteOne({ _id: uid });

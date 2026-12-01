@@ -1,3 +1,4 @@
+import { notifyUser, notifyOnline } from "../services/pushService.js";
 import { broadcastAll, emitToUser, emitToUsers } from "./rooms.js";
 import {
   conversationSummaryFor, messageViewFor,
@@ -25,17 +26,23 @@ export async function presenceSnapshot(socket) {
 /** Tell the room that a listener came or went. */
 export async function presenceChanged(userId, lastSeenAt) {
   if (!await publiclyVisible(userId)) return;
+  const online = isOnline(userId);
+  if (online) void notifyOnline(userId).catch(() => console.warn("[push] Presence notice unavailable."));
   broadcastAll("presence:update", {
     userId: asId(userId),
-    online: isOnline(userId),
+    online,
     lastSeenAt: lastSeenAt ? new Date(lastSeenAt).toISOString() : null,
   });
 }
 
 /** The request as its target reads it: incoming, and showing the sender. */
-export async function requestReceived(targetId, request, senderId) {
+export async function requestReceived(targetId, request, senderId, newlyRequested) {
   const sender = await personView(senderId);
   if (!sender) return;
+  if (newlyRequested) {
+    void notifyUser(targetId, { kind: "request", body: "You have a new chat request.", tag: "request-" + request._id })
+      .catch(() => console.warn("[push] Chat request notice unavailable."));
+  }
   emitToUser(targetId, "request:received", {
     request: {
       id: asId(request?._id ?? request?.id),
@@ -48,6 +55,10 @@ export async function requestReceived(targetId, request, senderId) {
 }
 
 export function requestResolved(targetId, requestId, accepted) {
+  if (accepted) {
+    void notifyUser(targetId, { kind: "request", body: "Your chat request was accepted.", tag: "request-" + requestId })
+      .catch(() => console.warn("[push] Chat request notice unavailable."));
+  }
   emitToUser(targetId, "request:resolved", {
     requestId: asId(requestId),
     status: accepted ? "accepted" : "declined",
@@ -65,7 +76,13 @@ export async function conversationOpened(memberIds, conversationId) {
 export async function messageDelivered(senderId, memberIds, message) {
   for (const memberId of memberIds) {
     const view = message.reply ? await messageViewFor(memberId, message.conversationId, message.id) : { ...message, mine: asId(memberId) === asId(senderId) };
-    if (view) emitToUser(memberId, "message:new", { message: view });
+    if (view) {
+      emitToUser(memberId, "message:new", { message: view });
+      if (asId(memberId) !== asId(senderId)) {
+        void notifyUser(memberId, { kind: "message", body: "You have a new chat message.", tag: "chat-" + message.conversationId })
+          .catch(() => console.warn("[push] Message notice unavailable."));
+      }
+    }
   }
 }
 
