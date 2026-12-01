@@ -1,7 +1,6 @@
+import { isIP } from "node:net";
+import ipaddr from "ipaddr.js";
 import geoip from "geoip-lite";
-
-const PRIVATE =
-  /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|fc|fd|fe80)/;
 
 const regionNames =
   typeof Intl.DisplayNames === "function"
@@ -9,24 +8,28 @@ const regionNames =
     : null;
 
 export function cleanIp(value) {
-  const ip = String(value ?? "").trim();
-  return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  const text = String(value ?? "").trim();
+  return isIP(text) ? ipaddr.process(text).toString() : null;
 }
 
 export function lookupIp(value) {
   const ip = cleanIp(value);
-  if (!ip) return { ip: null, country: null, countryName: null, region: null, city: null };
-  if (PRIVATE.test(ip)) {
-    return { ip, country: null, countryName: null, region: null, city: null };
-  }
-
-  const found = geoip.lookup(ip);
+  const publicIp = ip && ipaddr.parse(ip).range() === "unicast";
+  const found = publicIp ? geoip.lookup(ip) : null;
+  const [lat, lon] = found?.ll ?? [];
+  const hasPoint = Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+    Number.isFinite(lon) && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0);
+  const addressType = !value ? "missing" : !ip ? "invalid" : publicIp ? "public" : "non-public";
   return {
     ip,
+    addressType,
     country: found?.country || null,
     countryName: countryName(found?.country),
     region: found?.region || null,
     city: found?.city || null,
+    timezone: found?.timezone || null,
+    coordinates: hasPoint ? { lat, lon } : null,
+    accuracyKm: hasPoint && found.area > 0 ? found.area : null,
   };
 }
 

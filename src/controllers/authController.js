@@ -1,3 +1,4 @@
+import { readSessionIp } from "../utils/sessionIp.js";
 import { asyncHandler } from "../utils/http.js";
 import {
   clearRefreshCookie,
@@ -9,7 +10,7 @@ import * as authService from "../services/authService.js";
 function requestMeta(req) {
   return {
     userAgent: (req.get("user-agent") ?? "").slice(0, 220),
-    ip: (req.ip ?? "").slice(0, 64),
+    ip: readSessionIp(req),
   };
 }
 
