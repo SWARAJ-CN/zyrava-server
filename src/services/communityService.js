@@ -158,7 +158,7 @@ export async function listPeople(viewerId, query = "") {
 
   const ids = users.map((user) => asId(user._id));
   const [conversations, requests] = await Promise.all([
-    Conversation.find({ members: viewerId }).select("members").lean(),
+    Conversation.find({ members: viewerId, removedFor: mongoose.trusted({ $ne: viewerId }) }).select("members").lean(),
     ChatRequest.find({
       status: "pending",
       $or: [
@@ -241,7 +241,9 @@ export async function sendRequest(viewerId, targetId) {
     pairKey: pairKey(viewerId, targetId),
   }).lean();
   if (existingConversation) {
-    assertChatWritable(existingConversation);
+    const restoring = existingConversation.removedFor?.some(id => asId(id) === asId(viewerId));
+    if (!restoring || !existingConversation.blockedBy?.some(id => asId(id) === asId(viewerId))) assertChatWritable(existingConversation);
+    if (restoring) await Conversation.updateOne({ _id: existingConversation._id }, { $pull: { removedFor: viewerId } });
     return {
       status: "accepted",
       conversation: await conversationSummary(existingConversation, viewerId, target),
@@ -331,7 +333,7 @@ export async function respondRequest(viewerId, requestId, accept) {
 }
 
 export async function listConversations(viewerId) {
-  const conversations = await Conversation.find({ members: viewerId })
+  const conversations = await Conversation.find({ members: viewerId, removedFor: mongoose.trusted({ $ne: viewerId }) })
     .sort({ lastMessageAt: -1 })
     .limit(60)
     .lean();
@@ -446,6 +448,7 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
     { _id: conversation._id },
     {
       $set: {
+        removedFor: [],
         lastMessageText: clean || ({image: "Photo", video: "Video", audio: "Audio"}[upload?.kind] ?? "Attachment"),
         lastMessageFrom: viewerId,
         lastMessageAt: message.createdAt,
@@ -505,6 +508,7 @@ export async function unreadTotal(viewerId) {
   const hidden = await hiddenCommunityIds();
   const conversations = await Conversation.find({
     members: mongoose.trusted({ $all: [viewerId], $nin: hidden }),
+    removedFor: mongoose.trusted({ $ne: viewerId }),
   }).select("_id").lean();
   if (!conversations.length) return 0;
   return Message.countDocuments({
@@ -566,7 +570,7 @@ export async function personView(userId) {
  */
 export async function conversationSummaryFor(viewerId, conversationId) {
   const conversation = await Conversation.findById(conversationId).lean();
-  if (!conversation) return null;
+  if (!conversation || conversation.removedFor?.some(id => asId(id) === asId(viewerId))) return null;
   if (!conversation.members.map(asId).includes(asId(viewerId))) return null;
   const visible = await usersByIds(conversation.members);
   if (visible.size !== conversation.members.length) return null;

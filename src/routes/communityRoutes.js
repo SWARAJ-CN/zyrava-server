@@ -73,6 +73,7 @@ for (const [path, schema, handler] of [
   ["/message/edit", editMessageSchema, communityController.editMessage],
   ["/message/delete", deleteMessageSchema, communityController.deleteMessage],
   ["/message/react", reactMessageSchema, communityController.reactToMessage],
+  ["/contact/remove", conversationActionSchema, communityController.removeContact],
   ["/clear", conversationActionSchema, communityController.clearChat],
   ["/block", blockSchema, communityController.blockChat],
 ]) communityRoutes.post(path, verifyCsrf, chatSendLimiter, validate(schema), handler);

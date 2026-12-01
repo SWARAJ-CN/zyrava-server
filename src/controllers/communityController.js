@@ -104,6 +104,11 @@ export const clearChat = asyncHandler(async (req, res) => {
   await push.conversationUpdated([req.userId], result.conversationId);
   res.json(result);
 });
+export const removeContact = asyncHandler(async (req, res) => {
+  const result = await actions.removeContact(req.userId, req.valid.body.conversationId);
+  emitToUser(req.userId, "contact:removed", result);
+  res.json(result);
+});
 export const blockChat = asyncHandler(async (req, res) => {
   const result = await actions.blockChat(req.userId, req.valid.body.conversationId, req.valid.body.blocked);
   emitToUsers(result.memberIds, "typing", { conversationId: result.conversationId, userId: req.userId, isTyping: false });

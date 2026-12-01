@@ -4,7 +4,7 @@ import { User } from '../src/models/User.js';
 import { Conversation } from '../src/models/Conversation.js';
 import { Message } from '../src/models/Message.js';
 import { MediaUpload } from '../src/models/MediaUpload.js';
-import { editMessage, deleteMessage, reactToMessage, clearChat, blockChat, EDIT_WINDOW_MS } from '../src/services/chatActions.js';
+import { editMessage, deleteMessage, reactToMessage, clearChat, blockChat, removeContact, EDIT_WINDOW_MS } from '../src/services/chatActions.js';
 import { sendMessage, listMessages, authorizeConversation, conversationPeers, toMessageItem } from '../src/services/communityService.js';
 import { editMessageSchema, reactMessageSchema, deleteMessageSchema } from '../src/validators/community.js';
 import { uploadSchema } from '../src/routes/mediaRoutes.js';
@@ -86,6 +86,16 @@ test('replies are scoped to the same thread and do not expose hidden or deleted 
  row.conversation=other;await assert.rejects(sendMessage(peer,thread,'Wrong thread','reply-2',null,id),/no longer available/);
  row.conversation=thread;row.hiddenFor=[peer];await assert.rejects(sendMessage(peer,thread,'Hidden','reply-3',null,id),/no longer available/);
  row.hiddenFor=[];row.deletedAt=new Date();const history=await listMessages(peer,thread);assert.equal(history.find(item=>item.reply)?.reply.deleted,true);
+});
+test('contact removal is private, survives retries, and a new message brings the thread back', async t => {
+ const { conversation, row } = fixture(t);
+ await assert.rejects(removeContact(outsider, thread), /not yours/);
+ await removeContact(owner, thread);
+ await removeContact(owner, thread);
+ assert.deepEqual(conversation.removedFor, [owner]);
+ assert.equal(row.text, 'Original');
+ await sendMessage(peer, thread, 'Hello again', 'after-removal');
+ assert.deepEqual(conversation.removedFor, []);
 });
 test('a block prevents messages, media grants and typing from either side until unblocked',async t=>{
  const {conversation}=fixture(t);await blockChat(owner,thread,true);

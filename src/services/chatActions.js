@@ -68,6 +68,12 @@ export async function clearChat(viewerId, conversationId) {
   return { conversationId, clearedAt };
 }
 
+export async function removeContact(viewerId, conversationId) {
+  await authorizeConversation(viewerId, conversationId, false);
+  await Conversation.updateOne({ _id: conversationId, members: viewerId }, { $addToSet: { removedFor: viewerId } });
+  return { conversationId };
+}
+
 export async function blockChat(viewerId, conversationId, blocked) {
   const conversation = await authorizeConversation(viewerId, conversationId, false);
   await Conversation.updateOne({ _id: conversationId }, blocked ? { $addToSet: { blockedBy: viewerId } } : { $pull: { blockedBy: viewerId } });
