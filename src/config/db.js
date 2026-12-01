@@ -1,3 +1,4 @@
+import { ListenerFeedback, AdView } from "../models/HomeEngagement.js";
 import { PushDevice } from "../models/PushDevice.js";
 import mongoose from "mongoose";
 import { AppearanceSettings } from "../models/AppearanceSettings.js";
@@ -46,6 +47,8 @@ export async function connectDb() {
     await Promise.all([
       AppearanceSettings.init(),
       User.init(),
+      AdView.init(),
+      ListenerFeedback.init(),
       PushDevice.init(),
       Customization.init(),
       CustomizationPurchase.init(),

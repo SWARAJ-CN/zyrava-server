@@ -1,3 +1,4 @@
+import { homeFeed } from "./homeFeed.js";
 import { pushRoutes } from "./pushRoutes.js";
 import { Router } from "express";
 import { appearanceRoutes } from "./appearanceRoutes.js";
@@ -13,6 +14,7 @@ import { mediaRoutes } from "./mediaRoutes.js";
 import { profileRoutes } from "./profileRoutes.js";
 
 export const routes = Router();
+routes.use("/home-feed", homeFeed);
 routes.use("/push", pushRoutes);
 routes.use("/media", mediaRoutes);
 routes.use("/profile", profileRoutes);

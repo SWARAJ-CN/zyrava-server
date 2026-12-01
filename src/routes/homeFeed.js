@@ -1,0 +1,49 @@
+import { randomUUID } from "node:crypto";
+import { Router } from "express";
+import { z } from "zod";
+import { requireAuth } from "../middleware/auth.js";
+import { verifyCsrf } from "../middleware/csrf.js";
+import { historyLimiter, visitLimiter } from "../middleware/rateLimit.js";
+import { validate } from "../middleware/validate.js";
+import { asyncHandler, AppError } from "../utils/http.js";
+import { AdView, FeedAd, FeedbackPrompt, ListenerFeedback } from "../models/HomeEngagement.js";
+
+export const homeFeed = Router();
+const objectId = z.string().regex(/^[a-f0-9]{24}$/);
+const feedback = z.object({ body: z.object({ round: z.string().uuid(), rating: z.number().int().min(1).max(5), message: z.string().trim().max(1500).default("") }).strict() });
+const view = z.object({ body: z.object({ ad: objectId, impression: z.string().uuid() }).strict() });
+
+homeFeed.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+homeFeed.get("/", (req, res, next) => req.get("authorization") ? requireAuth(req, res, next) : next(), asyncHandler(async (req, res) => {
+  const [ad, prompt] = await Promise.all([
+    FeedAd.findOne().sort({ _id: -1 }).lean(),
+    req.userId ? FeedbackPrompt.findById("home").lean() : null,
+  ]);
+  const round = prompt?.enabled && !await ListenerFeedback.exists({ _id: prompt.round + ":" + req.userId }) ? prompt.round : null;
+  res.json({ ad: ad?.enabled ? { id: ad._id, message: ad.message, impression: randomUUID() } : null, round });
+}));
+
+homeFeed.get("/thumbnail/:id", asyncHandler(async (req, res) => {
+  if (!objectId.safeParse(req.params.id).success) throw new AppError(404, "Thumbnail unavailable.");
+  const ad = await FeedAd.findById(req.params.id).select("+thumbnail");
+  if (!ad?.enabled) throw new AppError(404, "Thumbnail unavailable.");
+  res.type("image/jpeg").send(ad.thumbnail);
+}));
+
+homeFeed.post("/view", visitLimiter, verifyCsrf, validate(view), asyncHandler(async (req, res) => {
+  const { ad, impression } = req.valid.body;
+  const current = await FeedAd.findOne().sort({ _id: -1 }).select("enabled").lean();
+  if (current?.enabled && String(current._id) === ad) {
+    try { await AdView.updateOne({ _id: ad + ":" + impression }, { $setOnInsert: { ad } }, { upsert: true }); }
+    catch (err) { if (err.code !== 11000) throw err; }
+  }
+  res.sendStatus(204);
+}));
+
+homeFeed.post("/feedback", requireAuth, historyLimiter, verifyCsrf, validate(feedback), asyncHandler(async (req, res) => {
+  const { round, rating, message } = req.valid.body;
+  if (!await FeedbackPrompt.exists({ _id: "home", enabled: true, round })) throw new AppError(409, "This feedback request has ended.");
+  try { await ListenerFeedback.create({ _id: round + ":" + req.userId, user: req.userId, rating, message }); }
+  catch (err) { if (err.code !== 11000) throw err; }
+  res.sendStatus(204);
+}));

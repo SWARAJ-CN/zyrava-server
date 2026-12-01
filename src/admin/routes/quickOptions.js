@@ -1,0 +1,63 @@
+import { randomUUID } from "node:crypto";
+import { Router } from "express";
+import { z } from "zod";
+import { validate } from "../../middleware/validate.js";
+import { asyncHandler, AppError } from "../../utils/http.js";
+import { AdView, FeedAd, FeedbackPrompt, ListenerFeedback } from "../../models/HomeEngagement.js";
+
+export const quickOptions = Router();
+quickOptions.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+const toggle = validate(z.object({ body: z.object({ enabled: z.boolean() }).strict() }));
+const pages = validate(z.object({ query: z.object({ page: z.coerce.number().int().min(1).max(1000000).default(1) }) }));
+const limit = 10;
+
+quickOptions.get("/", asyncHandler(async (_req, res) => {
+  const [prompt, ad] = await Promise.all([FeedbackPrompt.findById("home").lean(), FeedAd.findOne().sort({ _id: -1 }).lean()]);
+  res.json({ feedbackEnabled: !!prompt?.enabled, ad: ad ? { id: ad._id, message: ad.message, enabled: ad.enabled, views: await AdView.countDocuments({ ad: ad._id }) } : null });
+}));
+
+quickOptions.post("/prompt", toggle, asyncHandler(async (req, res) => {
+  const { enabled } = req.valid.body;
+  // A retried enable must preserve the current round and its submissions.
+  await FeedbackPrompt.updateOne({ _id: "home" }, [{ $set: { enabled, round: enabled ? { $cond: ["$enabled", "$round", randomUUID()] } : "$round" } }], { upsert: true });
+  res.sendStatus(204);
+}));
+
+quickOptions.get("/feedback", pages, asyncHandler(async (req, res) => {
+  const { page } = req.valid.query;
+  const [rows, total] = await Promise.all([
+    ListenerFeedback.find().sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate("user", "name email").lean(),
+    ListenerFeedback.countDocuments(),
+  ]);
+  res.json({ rows, total, limit, pages: Math.ceil(total / limit) });
+}));
+
+const publish = validate(z.object({ body: z.object({
+  message: z.string().trim().min(1).max(500),
+  thumbnail: z.string().min(8).max(700000).regex(/^[A-Za-z0-9+/]+=*$/),
+}).strict() }));
+
+quickOptions.post("/ads", publish, asyncHandler(async (req, res) => {
+  const { thumbnail, message } = req.valid.body;
+  const image = Buffer.from(thumbnail, "base64");
+  if (image.length > 512000 || !image.subarray(0, 3).equals(Buffer.from([255, 216, 255])) || !image.subarray(-2).equals(Buffer.from([255, 217]))) {
+    throw new AppError(400, "Choose a JPEG thumbnail under 500 KB.");
+  }
+  const ad = await FeedAd.create({ thumbnail: image, message });
+  res.status(201).json({ id: ad._id });
+}));
+
+quickOptions.post("/ads/:id", toggle, asyncHandler(async (req, res) => {
+  if (!/^[a-f0-9]{24}$/.test(req.params.id)) throw new AppError(400, "Invalid ad.");
+  const ad = await FeedAd.findOne().sort({ _id: -1 }).select("_id").lean();
+  if (String(ad?._id) !== req.params.id) throw new AppError(409, "A new ad has been published. Refresh the page.");
+  await FeedAd.updateOne({ _id: ad._id }, { $set: { enabled: req.valid.body.enabled } });
+  res.sendStatus(204);
+}));
+
+quickOptions.get("/ads", pages, asyncHandler(async (req, res) => {
+  const { page } = req.valid.query;
+  const [ads, total] = await Promise.all([FeedAd.find().sort({ _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), FeedAd.countDocuments()]);
+  const rows = await Promise.all(ads.map(async ad => ({ id: ad._id, message: ad.message, createdAt: ad.createdAt, views: await AdView.countDocuments({ ad: ad._id }) })));
+  res.json({ rows, total, limit, pages: Math.ceil(total / limit) });
+}));

@@ -1,3 +1,4 @@
+import { quickOptions } from "./quickOptions.js";
 import { startTestBroadcast, getTestBroadcast } from "../../services/pushService.js";
 import { asyncHandler } from "../lib/async.js";
 import { Router } from "express";
@@ -19,6 +20,7 @@ adminRoutes.use("/auth", authRoutes);
 adminRoutes.use(requireAdmin);
 adminRoutes.post("/push/test", asyncHandler(async (_req, res) => res.status(202).json(await startTestBroadcast())));
 adminRoutes.get("/push/test", asyncHandler(async (_req, res) => res.set("Cache-Control", "no-store").json(await getTestBroadcast())));
+adminRoutes.use("/quick-options", quickOptions);
 adminRoutes.use("/appearance", appearanceAdminRoutes);
 adminRoutes.use("/overview", overviewRoutes);
 adminRoutes.use("/users", usersRoutes);

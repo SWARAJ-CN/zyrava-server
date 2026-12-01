@@ -59,6 +59,7 @@ app.use(compression());
 // A library write carries whole song snapshots, so that router gets a higher
 // body ceiling than the auth endpoints; its routes still cap tracks per call.
 app.use("/api/library", express.json({ limit: "64kb", strict: true }));
+app.post("/api/admin/quick-options/ads", express.json({ limit: "710kb", strict: true }));
 app.use(express.json({ limit: "16kb", strict: true }));
 app.use(cookieParser());
 
