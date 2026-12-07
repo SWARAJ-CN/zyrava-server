@@ -7,6 +7,14 @@ export const FeedbackPrompt = mongoose.model("FeedbackPrompt", new Schema({
   round: String,
 }));
 
+export const SharePrompt = mongoose.model("SharePrompt", new Schema({
+  _id: String,
+  enabled: Boolean,
+  round: String,
+  artwork: { type: Buffer, select: false },
+  artworkVersion: String,
+}));
+
 export const ListenerFeedback = mongoose.model("ListenerFeedback", new Schema({
   _id: String, // One submission per listener and feedback round.
   user: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },

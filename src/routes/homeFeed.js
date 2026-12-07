@@ -6,7 +6,7 @@ import { verifyCsrf } from "../middleware/csrf.js";
 import { historyLimiter, visitLimiter } from "../middleware/rateLimit.js";
 import { validate } from "../middleware/validate.js";
 import { asyncHandler, AppError } from "../utils/http.js";
-import { AdView, FeedAd, FeedbackPrompt, ListenerFeedback } from "../models/HomeEngagement.js";
+import { AdView, FeedAd, FeedbackPrompt, SharePrompt, ListenerFeedback } from "../models/HomeEngagement.js";
 
 export const homeFeed = Router();
 const objectId = z.string().regex(/^[a-f0-9]{24}$/);
@@ -15,12 +15,20 @@ const view = z.object({ body: z.object({ ad: objectId, impression: z.string().uu
 
 homeFeed.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 homeFeed.get("/", (req, res, next) => req.get("authorization") ? requireAuth(req, res, next) : next(), asyncHandler(async (req, res) => {
-  const [ad, prompt] = await Promise.all([
+  const [ad, prompt, sharePrompt] = await Promise.all([
     FeedAd.findOne().sort({ _id: -1 }).lean(),
     req.userId ? FeedbackPrompt.findById("home").lean() : null,
+    SharePrompt.findById("home").lean(),
   ]);
   const round = prompt?.enabled && !await ListenerFeedback.exists({ _id: prompt.round + ":" + req.userId }) ? prompt.round : null;
-  res.json({ ad: ad?.enabled ? { id: ad._id, message: ad.message, impression: randomUUID() } : null, round });
+  const share = sharePrompt?.enabled ? { round: sharePrompt.round, artworkVersion: sharePrompt.artworkVersion ?? null } : null;
+  res.json({ share, ad: ad?.enabled ? { id: ad._id, message: ad.message, impression: randomUUID() } : null, round });
+}));
+
+homeFeed.get("/share-artwork/:version", asyncHandler(async (req, res) => {
+  const row = await SharePrompt.findOne({ _id: "home", enabled: true, artworkVersion: req.params.version }).select("+artwork");
+  if (!row?.artwork) throw new AppError(404, "Share artwork unavailable.");
+  res.type("image/jpeg").send(row.artwork);
 }));
 
 homeFeed.get("/thumbnail/:id", asyncHandler(async (req, res) => {
