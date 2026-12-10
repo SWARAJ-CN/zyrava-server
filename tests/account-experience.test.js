@@ -57,6 +57,39 @@ function database(t) {
   t.mock.method(Message,'countDocuments',async()=>0);
 }
 
+test('the designated account can open a thread directly and clear pending requests for the pair', async t => {
+  const sender = '6adc942c86b6f5103537ecf8';
+  database(t);
+  const members = [...users, {_id: sender, name: 'Swaraj'}];
+  t.mock.method(User, 'findOne', filter => query(members.find(user => matches(user, filter)) ?? null));
+  t.mock.method(Conversation, 'findOne', () => query(null));
+  t.mock.method(Conversation, 'findOneAndUpdate', async filter => {
+    assert.equal(filter.pairKey, [sender,b].sort().join(':'));
+    return {_id: publicThread, members: [sender,b]};
+  });
+  const cleanup = t.mock.method(ChatRequest, 'deleteMany', async filter => {
+    assert.deepEqual(filter, {status:'pending', $or:[{from:sender,to:b},{from:b,to:sender}]});
+  });
+  assert.equal((await community.listPeople(sender)).find(user => user.id === b).relation, 'direct');
+  const result = await community.sendRequest(sender, b);
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.conversation.user.id, b);
+  assert.equal(cleanup.mock.callCount(), 1);
+  await assert.rejects(community.sendRequest(sender, hidden), {status:404});
+  t.mock.method(Conversation, 'findOne', () => query({_id:publicThread, blockedBy:[b]}));
+  await assert.rejects(community.sendRequest(sender, b), {status:403});
+});
+
+test('an ordinary account still sends a request even with the same profile email', async t => {
+  database(t);
+  t.mock.method(User, 'findOne', filter => query({...users.find(user => matches(user, filter)), email:'swarajcn774@gmail.com'}));
+  t.mock.method(Conversation, 'findOne', () => query(null));
+  t.mock.method(ChatRequest, 'findOneAndUpdate', async () => null);
+  t.mock.method(ChatRequest, 'findOne', async () => null);
+  t.mock.method(ChatRequest, 'create', async data => ({...data, _id:'request', status:'pending'}));
+  assert.equal((await community.sendRequest(a, b)).status, 'pending');
+});
+
 test('only the exact normalized account gets the personal experience',()=>{
   assert.equal(accountExperience({email:PERSONAL_ACCOUNT_EMAIL}), 'brown-burgundy');
   assert.equal(accountExperience({email:'  VIMITHARADOTTUKAYA@GMAIL.COM '}), 'brown-burgundy');

@@ -6,6 +6,7 @@ import { validate } from "../middleware/validate.js";
 import {
   conversationActionSchema, blockSchema, editMessageSchema, deleteMessageSchema, reactMessageSchema,
   conversationsSchema,
+  cancelRequestSchema,
   markReadSchema,
   messagesSchema,
   peopleSchema,
@@ -46,6 +47,13 @@ communityRoutes.post(
   chatRequestLimiter,
   validate(sendRequestSchema),
   communityController.sendRequest
+);
+communityRoutes.post(
+  "/request/cancel",
+  verifyCsrf,
+  chatRequestLimiter,
+  validate(cancelRequestSchema),
+  communityController.cancelRequest
 );
 communityRoutes.post(
   "/respond",

@@ -50,6 +50,15 @@ export const sendRequest = asyncHandler(async (req, res) => {
   res.status(result.status === "accepted" ? 200 : 201).json(result);
 });
 
+export const cancelRequest = asyncHandler(async (req, res) => {
+  const { requestId } = req.valid.body;
+  const request = await community.cancelRequest(req.userId, requestId);
+  if (request) {
+    emitToUsers([req.userId, request.to], "request:canceled", { requestId, recipientId: String(request.to) });
+  }
+  res.json({ canceled: Boolean(request) });
+});
+
 export const respondRequest = asyncHandler(async (req, res) => {
   const { requestId, accept } = req.valid.body;
   const result = await community.respondRequest(req.userId, requestId, accept);

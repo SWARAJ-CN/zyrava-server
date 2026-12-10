@@ -5,6 +5,11 @@ import { AppError } from "../utils/http.js";
 // Match the verified existing account only; do not include lookalike addresses.
 export const PERSONAL_ACCOUNT_EMAIL = "vimitharadottukaya@gmail.com";
 
+// The existing Swaraj account keeps this permission across email edits.
+export function canStartDirectChat(userId) {
+  return String(userId) === "6adc942c86b6f5103537ecf8";
+}
+
 export function accountExperience(user) {
   return user?.personalAccount || user?.email?.trim().toLowerCase() === PERSONAL_ACCOUNT_EMAIL
     ? "brown-burgundy"

@@ -8,7 +8,7 @@ import { Message } from "../models/Message.js";
 import { User } from "../models/User.js";
 import { AppError } from "../utils/http.js";
 import { isOnline, onlineUserIds } from "../realtime/presence.js";
-import { communityUserFilter, hiddenCommunityIds } from "./accountExperience.js";
+import { canStartDirectChat, communityUserFilter, hiddenCommunityIds } from "./accountExperience.js";
 
 const MAX_MESSAGE = 2000;
 const MAX_PAGE = 40;
@@ -182,16 +182,19 @@ export async function listPeople(viewerId, query = "") {
     else outgoing.add(asId(request.to));
   }
 
+  const direct = canStartDirectChat(viewerId);
   return users
     .map((user) => {
       const id = asId(user._id);
       const relation = inConversation.has(id)
         ? "conversation"
-        : incoming.has(id)
-          ? "incoming"
-          : outgoing.has(id)
-            ? "outgoing"
-            : "none";
+        : direct
+          ? "direct"
+          : incoming.has(id)
+            ? "incoming"
+            : outgoing.has(id)
+              ? "outgoing"
+              : "none";
       return { ...person(user), relation };
     })
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
@@ -240,28 +243,33 @@ export async function sendRequest(viewerId, targetId) {
   const existingConversation = await Conversation.findOne({
     pairKey: pairKey(viewerId, targetId),
   }).lean();
-  if (existingConversation) {
-    const restoring = existingConversation.removedFor?.some(id => asId(id) === asId(viewerId));
-    if (!restoring || !existingConversation.blockedBy?.some(id => asId(id) === asId(viewerId))) assertChatWritable(existingConversation);
-    if (restoring) await Conversation.updateOne({ _id: existingConversation._id }, { $pull: { removedFor: viewerId } });
+  const direct = canStartDirectChat(viewerId);
+  if (existingConversation || direct) {
+    const conversation = existingConversation ?? await ensureConversation(viewerId, targetId);
+    const restoring = conversation.removedFor?.some(id => asId(id) === asId(viewerId));
+    if (!restoring || !conversation.blockedBy?.some(id => asId(id) === asId(viewerId))) assertChatWritable(conversation);
+    if (restoring) await Conversation.updateOne({ _id: conversation._id }, { $pull: { removedFor: viewerId } });
+    if (direct) {
+      await ChatRequest.deleteMany({
+        status: "pending",
+        $or: [{ from: viewerId, to: targetId }, { from: targetId, to: viewerId }],
+      });
+    }
     return {
       status: "accepted",
-      conversation: await conversationSummary(existingConversation, viewerId, target),
+      conversation: await conversationSummary(conversation, viewerId, target),
       to: person(target),
       from: person(viewer),
     };
   }
 
   // If they already asked us, asking back is consent — accept the pair at once.
-  const reverse = await ChatRequest.findOne({
+  const reverse = await ChatRequest.findOneAndUpdate({
     from: targetId,
     to: viewerId,
     status: "pending",
-  });
+  }, { $set: { status: "accepted", respondedAt: new Date() } });
   if (reverse) {
-    reverse.status = "accepted";
-    reverse.respondedAt = new Date();
-    await reverse.save();
     const conversation = await ensureConversation(viewerId, targetId);
     return {
       status: "accepted",
@@ -298,6 +306,10 @@ export async function sendRequest(viewerId, targetId) {
   };
 }
 
+export async function cancelRequest(viewerId, requestId) {
+  return ChatRequest.findOneAndDelete({ _id: requestId, from: viewerId, status: "pending" }).select("to").lean();
+}
+
 export async function respondRequest(viewerId, requestId, accept) {
   const request = await ChatRequest.findOne({ _id: requestId, to: viewerId, status: "pending" });
   if (!request) throw new AppError(404, "That request is no longer waiting.");
@@ -308,9 +320,11 @@ export async function respondRequest(viewerId, requestId, accept) {
   ]);
   if (!viewer || !requester) throw new AppError(404, "That listener no longer exists.");
 
-  request.status = accept ? "accepted" : "declined";
-  request.respondedAt = new Date();
-  await request.save();
+  const claimed = await ChatRequest.updateOne(
+    { _id: requestId, to: viewerId, status: "pending" },
+    { $set: { status: accept ? "accepted" : "declined", respondedAt: new Date() } }
+  );
+  if (!claimed.matchedCount) throw new AppError(404, "That request is no longer waiting.");
 
   if (!accept) {
     return {

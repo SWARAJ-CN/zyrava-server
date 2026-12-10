@@ -51,6 +51,7 @@ export const messagesSchema = queryOnly(
 export const sendRequestSchema = bodyOnly(
   z.object({ userId: idSchema }).strict()
 );
+export const cancelRequestSchema = bodyOnly(z.object({ requestId: idSchema }).strict());
 
 export const respondSchema = bodyOnly(
   z
