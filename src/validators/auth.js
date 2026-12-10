@@ -71,3 +71,13 @@ export const loginSchema = z
     params: z.object({}).strict(),
   })
   .strict();
+
+export const socialLoginSchema = z.object({
+  body: z.object({
+    idToken: z.string().min(1).max(12000),
+    remember: z.boolean().optional().default(false),
+    currentPassword: z.string().min(1).max(72).optional(),
+  }).strict(),
+  query: z.object({}).strict(),
+  params: z.object({}).strict(),
+}).strict();

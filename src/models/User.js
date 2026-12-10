@@ -22,7 +22,8 @@ const userSchema = new mongoose.Schema(
     hideFromChat: { type: Boolean, default: false },
     personalAccount: { type: Boolean, default: false },
     authVersion: { type: Number, default: 0 },
-    passwordHash: { type: String, required: true, select: false },
+    firebaseUid: { type: String, index: { unique: true, sparse: true }, select: false },
+    passwordHash: { type: String, required() { return !this.firebaseUid; }, select: false },
     customization: { type: appliedCustomizationSchema, default: null },
     lastLoginAt: { type: Date },
     /** Updated by the realtime layer, so offline profiles still show a pulse. */
@@ -34,6 +35,7 @@ const userSchema = new mongoose.Schema(
 userSchema.set("toJSON", {
   transform(_document, value) {
     delete value.passwordHash;
+    delete value.firebaseUid;
     delete value.__v;
     return value;
   },

@@ -6,6 +6,7 @@ import {
   setRefreshCookie,
 } from "../utils/cookies.js";
 import * as authService from "../services/authService.js";
+import { verifySocialToken } from "../services/firebaseAuth.js";
 
 function requestMeta(req) {
   return {
@@ -22,6 +23,13 @@ export const register = asyncHandler(async (req, res) => {
 
 export const login = asyncHandler(async (req, res) => {
   const result = await authService.loginAccount(req.valid.body, requestMeta(req));
+  setRefreshCookie(res, result.refreshToken, result.expiresAt);
+  res.json({ user: result.user, accessToken: result.accessToken });
+});
+
+export const social = asyncHandler(async (req, res) => {
+  const claims = await verifySocialToken(req.valid.body.idToken);
+  const result = await authService.loginSocialAccount(claims, req.valid.body, requestMeta(req));
   setRefreshCookie(res, result.refreshToken, result.expiresAt);
   res.json({ user: result.user, accessToken: result.accessToken });
 });

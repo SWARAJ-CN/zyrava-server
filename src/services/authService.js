@@ -93,13 +93,52 @@ export async function loginAccount(input, meta) {
     user?.passwordHash ?? DUMMY_HASH
   );
 
-  if (!user || !passwordMatches) {
+  if (!user?.passwordHash || !passwordMatches) {
     throw new AppError(401, "Invalid email, phone number or password.");
   }
 
   const result = await issueSession(user, input.remember, meta);
   await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
   return result;
+}
+
+export async function loginSocialAccount(claims, { currentPassword, remember }, meta) {
+  const firebaseUid = claims.uid;
+  let user = await User.findOne({ firebaseUid });
+  if (!user) {
+    const email = claims.email?.trim().toLowerCase();
+    const existing = email && await User.findOne({ email }).select("+passwordHash +firebaseUid");
+    if (existing) {
+      if (existing.firebaseUid === firebaseUid) {
+        user = existing;
+      } else {
+        if (!existing.passwordHash || existing.firebaseUid) throw new AppError(409, "Use the sign-in method already linked to this account.");
+        if (!currentPassword) throw new AppError(428, "Enter your existing Zyrava password to link this sign-in.");
+        if (!await bcrypt.compare(currentPassword, existing.passwordHash)) throw new AppError(401, "Incorrect Zyrava password.");
+        user = await User.findOneAndUpdate(
+          { _id: existing._id, email, passwordHash: existing.passwordHash, firebaseUid: null },
+          { $set: { firebaseUid } }, { new: true }
+        );
+        if (!user) user = await User.findOne({ firebaseUid });
+        if (!user) throw new AppError(409, "Account details changed. Please sign in again.");
+      }
+    } else {
+      if (email === PERSONAL_ACCOUNT_EMAIL) throw new AppError(409, "This email address is reserved.");
+      try {
+        user = await User.create({
+          firebaseUid,
+          name: claims.name?.trim().slice(0, 80) || undefined,
+          email: claims.email_verified === true ? email : undefined,
+        });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        user = await User.findOne({ firebaseUid });
+        if (!user) throw new AppError(409, "This email is already in use. Please sign in again.");
+      }
+    }
+  }
+  await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+  return issueSession(user, remember, meta);
 }
 
 export async function rotateSession(refreshToken, meta) {
@@ -135,7 +174,7 @@ export async function updateAccountSettings(userId, { currentPassword, ...change
   if (changes.email !== undefined) {
     const user = await User.findById(userId).select("+passwordHash email personalAccount");
     if (!user) throw new AppError(404, "Account not found.");
-    if (!currentPassword || !await bcrypt.compare(currentPassword, user.passwordHash)) {
+    if (!user.passwordHash || !currentPassword || !await bcrypt.compare(currentPassword, user.passwordHash)) {
       throw new AppError(422, "Enter your current password to change your email.");
     }
     if (accountExperience(user) === "brown-burgundy") changes.personalAccount = true;

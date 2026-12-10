@@ -18,6 +18,7 @@ if (isProd && (accessSecret.length < 32 || refreshSecret.length < 32)) {
 
 export const env = {
   isProd,
+  firebaseProjectId: process.env.FIREBASE_PROJECT_ID?.trim(),
   paymentSettingsEncryptionKey: process.env.PAYMENT_SETTINGS_ENCRYPTION_KEY?.trim(),
   razorpayKeyId: process.env.RAZORPAY_KEY_ID?.trim(),
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET?.trim(),
