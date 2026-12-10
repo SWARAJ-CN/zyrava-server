@@ -21,7 +21,10 @@ appearanceAdminRoutes.post(
   "/",
   validate(
     z.object({
-      body: z.object({ vimithaThemeEnabled: z.boolean() }).strict(),
+      body: z.object({
+        vimithaThemeEnabled: z.boolean().optional(),
+        showXmasUi: z.boolean().optional(),
+      }).strict().refine((body) => Object.keys(body).length > 0, "Choose an appearance setting"),
       params: z.object({}).strict(),
       query: z.object({}).strict(),
     }),
@@ -29,7 +32,7 @@ appearanceAdminRoutes.post(
   asyncHandler(async (req, res) => {
     res.json(
       await updateAppearance(
-        req.valid.body.vimithaThemeEnabled,
+        req.valid.body,
         req.admin.email,
       ),
     );

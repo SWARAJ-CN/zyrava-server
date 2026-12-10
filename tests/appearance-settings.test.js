@@ -32,7 +32,7 @@ function fixture(t) {
       assert.deepEqual(filter, { _id: "appearance" });
       assert.equal(options.upsert, true);
       assert.equal(options.runValidators, true);
-      record = { ...update.$set, updatedAt: new Date() };
+      record = { ...record, ...update.$set, updatedAt: new Date() };
       return { lean: async () => record };
     },
   );
@@ -43,7 +43,7 @@ test("appearance defaults to current theme and stores the administrator's choice
   database(t);
   assert.equal((await readAppearance()).vimithaThemeEnabled, true);
   for (const enabled of [false, true, false]) {
-    await updateAppearance(enabled, "admin@example.com");
+    await updateAppearance({ vimithaThemeEnabled: enabled }, "admin@example.com");
     const saved = await readAppearance();
     assert.equal(saved.vimithaThemeEnabled, enabled);
     assert.equal(saved.updatedBy, "admin@example.com");
@@ -110,6 +110,8 @@ test("appearance reads are public without audit details; only administrators can
     "Content-Type": "application/json",
   };
   for (const body of [
+    { sidebarBlurEnabled: false },
+    { showXmasUi: "false" },
     { vimithaThemeEnabled: "false" },
     { vimithaThemeEnabled: 0 },
     {},
@@ -139,10 +141,22 @@ test("appearance reads are public without audit details; only administrators can
     assert.equal(publicResult.headers.get("cache-control"), "no-store");
     assert.deepEqual(await publicResult.json(), {
       vimithaThemeEnabled: enabled,
+      showXmasUi: true,
     });
     assert.equal(
       (await (await fetch(adminPath, { headers })).json()).vimithaThemeEnabled,
       enabled,
     );
+  }
+  for (const [setting, value, expected] of [
+    ["showXmasUi", false, { vimithaThemeEnabled: true, showXmasUi: false }],
+    ["vimithaThemeEnabled", false, { vimithaThemeEnabled: false, showXmasUi: false }],
+    ["showXmasUi", true, { vimithaThemeEnabled: false, showXmasUi: true }],
+  ]) {
+    const response = await fetch(adminPath, {
+      method: "POST", headers, body: JSON.stringify({ [setting]: value }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await (await fetch(base + "/api/appearance")).json(), expected);
   }
 });
