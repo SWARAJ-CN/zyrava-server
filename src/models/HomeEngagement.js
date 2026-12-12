@@ -26,6 +26,7 @@ export const ListenerFeedback = mongoose.model("ListenerFeedback", new Schema({
 export const FeedAd = mongoose.model("FeedAd", new Schema({
   message: String,
   thumbnail: { type: Buffer, select: false },
+  button: new Schema({ label: { type: String, required: true }, url: { type: String, required: true } }, { _id: false }),
   enabled: { type: Boolean, default: true },
 }, { timestamps: true }));
 

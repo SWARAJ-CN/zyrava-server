@@ -15,8 +15,16 @@ const sessionSchema = new mongoose.Schema(
     tokenHash: { type: String, required: true, unique: true },
     authVersion: { type: Number, default: 0 },
     remember: { type: Boolean, default: false },
+    signedInAt: Date,
+    model: { type: String, maxlength: 100 },
     userAgent: { type: String, maxlength: 220 },
     ip: { type: String, maxlength: 64 },
+    // Browser-reported public address is used only for the account owner's map.
+    displayNetwork: {
+      publicIp: String,
+      observedIp: String,
+      checkedAt: Date,
+    },
     expiresAt: { type: Date, required: true, index: { expires: 0 } },
   },
   { timestamps: true }

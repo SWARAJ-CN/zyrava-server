@@ -25,5 +25,5 @@ export function parseUserAgent(value) {
   }
 
   const device = DEVICE_LABELS[result.device.type] || "Desktop";
-  return { device, browser, os, browserVersion };
+  return { device, model: result.device.model || null, browser, os, browserVersion };
 }

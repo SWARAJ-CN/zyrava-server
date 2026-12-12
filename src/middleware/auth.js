@@ -1,8 +1,10 @@
+import mongoose from "mongoose";
+import { Session } from "../models/Session.js";
 import { User } from "../models/User.js";
 import { AppError } from "../utils/http.js";
 import { verifyAccessToken } from "../utils/tokens.js";
 
-/** Bearer access token, stateless and never stored in a cookie. */
+/** Bearer access token bound to one revocable login. */
 export async function requireAuth(req, res, next) {
   const header = req.get("authorization") ?? "";
   const [scheme, token] = header.split(" ");
@@ -14,6 +16,8 @@ export async function requireAuth(req, res, next) {
   try {
     const payload = await validateAccessSession(token);
     req.userId = payload.sub;
+    req.sessionId = payload.sid;
+    req.authVersion = payload.av ?? 0;
     return next();
   } catch (error) {
     if (error.status === 401 || ["TokenExpiredError", "JsonWebTokenError", "NotBeforeError"].includes(error.name)) {
@@ -26,7 +30,12 @@ export async function requireAuth(req, res, next) {
 
 export async function validateAccessSession(token) {
   const payload = verifyAccessToken(token);
-  const user = await User.findById(payload.sub).select("authVersion").lean();
-  if (!user || (payload.av ?? 0) !== (user.authVersion ?? 0)) throw new AppError(401, "Session expired");
+  // An older access token is renewed using its existing refresh cookie.
+  if (!mongoose.isObjectIdOrHexString(payload.sid)) throw new AppError(401, "Session expired");
+  const [user, active] = await Promise.all([
+    User.findById(payload.sub).select("authVersion").lean(),
+    Session.exists({ _id: payload.sid, user: payload.sub, expiresAt: mongoose.trusted({ $gt: new Date() }) }),
+  ]);
+  if (!active || !user || (payload.av ?? 0) !== (user.authVersion ?? 0)) throw new AppError(401, "Session expired");
   return payload;
 }

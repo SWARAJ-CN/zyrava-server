@@ -26,7 +26,7 @@ pushRoutes.post("/guest/unsubscribe", visitLimiter, verifyCsrf, validate(bodySch
 }));
 pushRoutes.use(requireAuth, chatReadLimiter);
 pushRoutes.post("/subscribe", verifyCsrf, validate(bodySchema(z.object({ endpoint, keys }))), asyncHandler(async (req, res) => {
-  await registerDevice(req.userId, req.valid.body);
+  await registerDevice(req.userId, req.valid.body, req.sessionId);
   res.sendStatus(204);
 }));
 pushRoutes.post("/unsubscribe", verifyCsrf, validate(bodySchema(z.object({ endpoint }))), asyncHandler(async (req, res) => {

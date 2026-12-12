@@ -1,3 +1,7 @@
+import mongoose from "mongoose";
+import { listSessionDevices, recordSessionActivity, revokeSessionDevice } from "../services/sessionDevices.js";
+import { asyncHandler } from "../utils/http.js";
+import { clearRefreshCookie } from "../utils/cookies.js";
 import { Router } from "express";
 import { issueCsrf, verifyCsrf } from "../middleware/csrf.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -23,3 +27,20 @@ authRoutes.post("/social", verifyCsrf, authLimiter, validate(socialLoginSchema),
 authRoutes.post("/refresh", verifyCsrf, refreshLimiter, authController.refresh);
 authRoutes.post("/logout", verifyCsrf, authController.logout);
 authRoutes.get("/me", requireAuth, authController.me);
+
+authRoutes.get("/devices", requireAuth, asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store").json({ devices: await listSessionDevices(req.userId, req.sessionId, req.authVersion) });
+}));
+
+authRoutes.post("/devices/current/activity", requireAuth, verifyCsrf, asyncHandler(async (req, res) => {
+  const activity = await recordSessionActivity(req.userId, req.sessionId, authController.requestMeta(req), req.body);
+  res.set("Cache-Control", "private, no-store").json(activity);
+}));
+
+authRoutes.post("/devices/:id/logout", requireAuth, verifyCsrf, asyncHandler(async (req, res) => {
+  const id = req.params.id;
+  if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "Invalid device session." });
+  await revokeSessionDevice(req.userId, id);
+  if (id === req.sessionId) clearRefreshCookie(res);
+  res.sendStatus(204);
+}));

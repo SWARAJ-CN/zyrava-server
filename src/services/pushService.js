@@ -45,7 +45,7 @@ export function validKeys(keys) {
   catch { return false; }
 }
 
-export async function registerDevice(user, { endpoint, keys }) {
+export async function registerDevice(user, { endpoint, keys }, sessionId = null) {
   if (!validEndpoint(endpoint) || !validKeys(keys)) throw new AppError(400, "Invalid push subscription.");
   const now = Date.now();
   const device = { _id: idFor(endpoint), "keys.auth": keys.auth, "keys.p256dh": keys.p256dh };
@@ -53,7 +53,7 @@ export async function registerDevice(user, { endpoint, keys }) {
   else device.user = null;
   try {
     await PushDevice.updateOne(device, { $set: {
-      user, endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth },
+      user, sessionId, endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth },
       lastActive: new Date(now), nextIdle: new Date(now + hour), idleCount: 0,
     } }, { upsert: true });
   } catch (error) {

@@ -40,13 +40,13 @@ async function latestSessions(userIds) {
   const rows = await sessions()
     .aggregate([
       { $match: { user: { $in: userIds } } },
-      { $sort: { createdAt: -1 } },
+      { $sort: { updatedAt: -1, createdAt: -1 } },
       {
         $group: {
           _id: "$user",
           ip: { $first: "$ip" },
           userAgent: { $first: "$userAgent" },
-          createdAt: { $first: "$createdAt" },
+          lastActiveAt: { $first: { $ifNull: ["$updatedAt", "$createdAt"] } },
           remember: { $first: "$remember" },
           active: {
             $max: {
@@ -170,7 +170,7 @@ export async function listUsers({ page = 1, limit = 20, q = "", sort = "newest",
       device: device.device,
       browser: device.browser,
       os: device.os,
-      lastSeenAt: session?.createdAt ?? null,
+      lastSeenAt: session?.lastActiveAt ?? null,
     };
   });
 
@@ -209,7 +209,7 @@ export async function getUser(id) {
   ] = await Promise.all([
     sessions().countDocuments({ user: uid }),
     sessions().countDocuments({ user: uid, expiresAt: { $gt: new Date() } }),
-    sessions().find({ user: uid }).sort({ createdAt: -1 }).limit(20).toArray(),
+    sessions().find({ user: uid }).sort({ updatedAt: -1, createdAt: -1 }).limit(20).toArray(),
     likedSongs().countDocuments({ user: uid }),
     likedSongs().find({ user: uid }).sort({ createdAt: -1 }).limit(24).toArray(),
     playlists().countDocuments({ user: uid }),

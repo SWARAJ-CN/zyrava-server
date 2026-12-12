@@ -1,3 +1,4 @@
+import { Session } from "../../src/models/Session.js";
 import { User } from "../../src/models/User.js";
 import { Customization } from "../../src/models/Customization.js";
 import { PERSONAL_ACCOUNT_EMAIL } from "../../src/services/accountExperience.js";
@@ -16,6 +17,7 @@ function matches(row, filter) {
   });
 }
 export function database(t) {
+  t.mock.method(Session, "exists", async filter => filter._id === filter.user);
   const users = [
     {
       _id: a,

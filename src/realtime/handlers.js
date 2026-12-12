@@ -17,39 +17,37 @@ const asId = (value) => String(value ?? "");
 /** ObjectId-shaped only, so a stray payload never reaches a Mongo query. */
 const HEX24 = /^[a-f\d]{24}$/i;
 
-export function registerRealtimeHandlers(io) {
-  io.on("connection", (socket) => {
-    const userId = socket.data.userId;
-    let lastTypingAt = 0;
-    let lastStopAt = 0;
+export function registerRealtimeHandlers(socket) {
+  const userId = socket.data.userId;
+  let lastTypingAt = 0;
+  let lastStopAt = 0;
 
-    async function typing(payload, isTyping) {
-      const conversationId = asId(payload?.conversationId);
-      if (!HEX24.test(conversationId)) return;
+  async function typing(payload, isTyping) {
+    const conversationId = asId(payload?.conversationId);
+    if (!HEX24.test(conversationId)) return;
 
-      const now = Date.now();
-      if (isTyping) {
-        if (now - lastTypingAt < TYPING_MIN_MS) return;
-        lastTypingAt = now;
-      } else {
-        if (now - lastStopAt < 250) return;
-        lastStopAt = now;
-      }
-      // A block can change mid-session: never retain permanent authorization
-      // in a socket cache. Throttle before checking membership and block state.
-      const peerIds = await conversationPeers(conversationId, userId);
-      if (!peerIds.length) return;
-
-      emitToUsers(peerIds, "typing", { conversationId, userId, isTyping });
+    const now = Date.now();
+    if (isTyping) {
+      if (now - lastTypingAt < TYPING_MIN_MS) return;
+      lastTypingAt = now;
+    } else {
+      if (now - lastStopAt < 250) return;
+      lastStopAt = now;
     }
+    // A block can change mid-session: never retain permanent authorization
+    // in a socket cache. Throttle before checking membership and block state.
+    const peerIds = await conversationPeers(conversationId, userId);
+    if (!peerIds.length) return;
 
-    const forward = (isTyping) => (payload) => {
-      typing(payload, isTyping).catch(() => {
-        /* not a member of that thread — nothing to announce */
-      });
-    };
+    emitToUsers(peerIds, "typing", { conversationId, userId, isTyping });
+  }
 
-    socket.on("typing:start", forward(true));
-    socket.on("typing:stop", forward(false));
-  });
+  const forward = (isTyping) => (payload) => {
+    typing(payload, isTyping).catch(() => {
+      /* not a member of that thread — nothing to announce */
+    });
+  };
+
+  socket.on("typing:start", forward(true));
+  socket.on("typing:stop", forward(false));
 }

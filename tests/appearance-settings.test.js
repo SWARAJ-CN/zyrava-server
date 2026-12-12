@@ -86,7 +86,7 @@ test("appearance reads are public without audit details; only administrators can
   const adminPath = base + "/api/admin/appearance";
   assert.equal((await fetch(adminPath)).status, 401);
   const userHeaders = {
-    Authorization: `Bearer ${signAccessToken({ _id: "000000000000000000000003" })}`,
+    Authorization: `Bearer ${signAccessToken({ _id: "000000000000000000000003" }, "000000000000000000000003")}`,
     "Content-Type": "application/json",
   };
   assert.equal(

@@ -16,6 +16,7 @@ export function ensureCsrf(req, res) {
 
 export function issueCsrf(req, res) {
   const csrfToken = ensureCsrf(req, res);
+  res.set("Accept-CH", "Sec-CH-UA-Model");
   res.set("Cache-Control", "no-store");
   res.json({ csrfToken });
 }

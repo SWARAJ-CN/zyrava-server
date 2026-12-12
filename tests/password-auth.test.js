@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PushDevice } from "../src/models/PushDevice.js";
 import bcrypt from "bcryptjs";
 import express from "express";
 // Old deployed mail settings must no longer change sign-in behavior.
@@ -28,6 +29,26 @@ function fixture(t) {
   t.mock.method(User, "exists", async filter => users.some(user => filter.$or.some(part => Object.entries(part).every(([key, value]) => user[key] === value))));
   t.mock.method(User, "create", async input => { const user = { ...input, _id: String(users.length + 1).padStart(24, "0"), authVersion: 0 }; users.push(user); return user; });
   t.mock.method(User, "updateOne", async (filter, update) => { Object.assign(users.find(user => user._id === filter._id), update.$set); return { modifiedCount: 1 }; });
+  function active(filter) {
+    return sessions.find(row =>
+      (!filter._id || String(row._id) === String(filter._id)) &&
+      (!filter.user || String(row.user) === String(filter.user)) &&
+      (!filter.tokenHash || row.tokenHash === filter.tokenHash) &&
+      (!filter.expiresAt || row.expiresAt > filter.expiresAt.$gt));
+  }
+  t.mock.method(Session, "exists", async filter => !!active(filter));
+  t.mock.method(Session, "findOne", filter => query(active(filter)));
+  t.mock.method(Session, "updateOne", async (filter, update) => {
+    const row = active(filter);
+    if (row) Object.assign(row, update.$set);
+    return { matchedCount: row ? 1 : 0 };
+  });
+  t.mock.method(Session, "deleteOne", async filter => {
+    const row = active(filter);
+    if (row) sessions.splice(sessions.indexOf(row), 1);
+    return { deletedCount: row ? 1 : 0 };
+  });
+  t.mock.method(PushDevice, "deleteMany", async () => ({}));
   t.mock.method(Session, "create", async value => { sessions.push(value); return value; });
   t.mock.method(Session, "findOneAndDelete", async filter => { const i = sessions.findIndex(session => session.tokenHash === filter.tokenHash); return i < 0 ? null : sessions.splice(i, 1)[0]; });
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Authentication must not call an external mail API"); });
@@ -72,11 +93,11 @@ test("invalid passwords and unknown accounts still fail without creating session
 
 test("existing sessions rotate without OTP markers while revoked session versions remain invalid", async t => {
   const f = fixture(t);
-  f.sessions.push({ user: f.users[0]._id, tokenHash: hashToken("legacy-session"), expiresAt: new Date(Date.now() + 60000), remember: false });
+  f.sessions.push({ _id: "000000000000000000000007", user: f.users[0]._id, tokenHash: hashToken("legacy-session"), expiresAt: new Date(Date.now() + 60000), remember: false });
   const result = await auth.rotateSession("legacy-session", meta);
   assert.ok(result.accessToken);
   await assert.rejects(auth.rotateSession("legacy-session", meta), e => e.status === 401);
-  const access = signAccessToken(f.users[0]);
+  const access = result.accessToken;
   f.users[0].authVersion = 1;
   await assert.rejects(validateAccessSession(access), e => e.status === 401);
   await assert.rejects(auth.rotateSession(result.refreshToken, meta), e => e.status === 401);
@@ -131,4 +152,68 @@ test("changing the reserved account’s email preserves its restrictions", async
   const profile = await auth.updateAccountSettings(users[0]._id, { email: "new@example.com", currentPassword: "password123" });
   assert.equal(profile.experience, "brown-burgundy");
   await assert.rejects(auth.updateAccountSettings(users[1]._id, { email: PERSONAL_ACCOUNT_EMAIL, currentPassword: "password123" }), { status: 409 });
+});
+
+test("a device keeps its session ID across rotation and can be revoked independently", async t => {
+  const f = fixture(t);
+  const { revokeSessionDevice } = await import("../src/services/sessionDevices.js");
+  const login = () => auth.loginAccount({ identifier: "listener@example.com", password: "password123" }, meta);
+  const first = await login(), second = await login();
+  const firstId = (await validateAccessSession(first.accessToken)).sid;
+  const secondId = (await validateAccessSession(second.accessToken)).sid;
+  assert.notEqual(firstId, secondId);
+  const rotated = await auth.rotateSession(first.refreshToken, { ...meta, model: "Pixel 8" });
+  assert.equal((await validateAccessSession(rotated.accessToken)).sid, firstId);
+  assert.equal(f.sessions.length, 2);
+  assert.equal(f.sessions[0].model, "Pixel 8");
+  await revokeSessionDevice(f.users[1]._id, firstId);
+  await validateAccessSession(rotated.accessToken);
+  await revokeSessionDevice(f.users[0]._id, firstId);
+  await assert.rejects(validateAccessSession(first.accessToken), { status: 401 });
+  await assert.rejects(validateAccessSession(rotated.accessToken), { status: 401 });
+  await assert.rejects(auth.rotateSession(rotated.refreshToken, meta), { status: 401 });
+  await validateAccessSession(second.accessToken);
+  assert.ok(await auth.rotateSession(second.refreshToken, meta));
+});
+
+test("device directory limits rows to the owner’s active sessions and presents safe context", async t => {
+  const { listSessionDevices } = await import("../src/services/sessionDevices.js");
+  const user = "111111111111111111111111";
+  const id = "000000000000000000000010";
+  const start = new Date("2026-01-01T00:00:00Z");
+  t.mock.method(Session, "find", filter => {
+    assert.equal(filter.user, user);
+    assert.ok(filter.expiresAt.$gt instanceof Date);
+    assert.deepEqual(filter.authVersion.$in, [0, null]);
+    return {
+      select(fields) {
+        assert.equal(fields.includes("tokenHash"), false);
+        return this;
+      },
+      sort() { return this; },
+      async lean() { return [
+        { _id: id, signedInAt: start, updatedAt: start, model: "Pixel 8", ip: "81.2.69.160",
+          userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36" },
+        { _id: "000000000000000000000011", createdAt: start, ip: "10.0.0.1" },
+        { _id: "000000000000000000000012", createdAt: start, ip: "10.0.0.1",
+          displayNetwork: { observedIp: "10.0.0.1", publicIp: "81.2.69.160" } },
+        { _id: "000000000000000000000013", createdAt: start, ip: "10.0.0.2",
+          displayNetwork: { observedIp: "10.0.0.1", publicIp: "81.2.69.160" } },
+      ]; },
+    };
+  });
+  const [current, legacy, mapped, changedNetwork] = await listSessionDevices(user, id, 0);
+  assert.equal(current.current, true);
+  assert.equal(current.model, "Pixel 8");
+  assert.match(current.browser, /Chrome/);
+  assert.match(current.location, /United Kingdom/);
+  assert.equal(legacy.current, false);
+  assert.equal(legacy.location, null);
+  assert.equal(legacy.signedInAt, null);
+  assert.equal(legacy.lastActiveAt, start);
+  assert.equal(legacy.firstRecordedAt, start);
+  assert.ok(Number.isFinite(current.coordinates.lat) && Number.isFinite(current.coordinates.lon));
+  assert.deepEqual(mapped.coordinates, current.coordinates);
+  assert.equal(mapped.ip, "81.2.69.160");
+  assert.equal(changedNetwork.coordinates, null);
 });

@@ -22,11 +22,16 @@ homeFeed.get("/", (req, res, next) => req.get("authorization") ? requireAuth(req
   ]);
   const round = prompt?.enabled && !await ListenerFeedback.exists({ _id: prompt.round + ":" + req.userId }) ? prompt.round : null;
   const share = sharePrompt?.enabled ? { round: sharePrompt.round, artworkVersion: sharePrompt.artworkVersion ?? null } : null;
-  res.json({ share, ad: ad?.enabled ? { id: ad._id, message: ad.message, impression: randomUUID() } : null, round });
+  res.json({ share, ad: ad?.enabled ? { id: ad._id, message: ad.message, button: ad.button ?? null, impression: randomUUID() } : null, round });
 }));
 
 homeFeed.get("/share-artwork/:version", asyncHandler(async (req, res) => {
-  const row = await SharePrompt.findOne({ _id: "home", enabled: true, artworkVersion: req.params.version }).select("+artwork");
+  // Chat apps fetch this public image when they turn the pasted homepage URL into a card.
+  const current = req.params.version === "current";
+  const row = await SharePrompt.findOne({ _id: "home", enabled: true,
+    ...(!current && { artworkVersion: req.params.version }),
+  }).select("+artwork");
+  if (current && !row?.artwork) return res.redirect(302, "https://zyrava.vercel.app/share-with-friends.png");
   if (!row?.artwork) throw new AppError(404, "Share artwork unavailable.");
   res.type("image/jpeg").send(row.artwork);
 }));

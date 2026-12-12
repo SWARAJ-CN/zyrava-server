@@ -8,10 +8,11 @@ import {
 import * as authService from "../services/authService.js";
 import { verifySocialToken } from "../services/firebaseAuth.js";
 
-function requestMeta(req) {
+export function requestMeta(req) {
   return {
     userAgent: (req.get("user-agent") ?? "").slice(0, 220),
     ip: readSessionIp(req),
+    model: req.get("sec-ch-ua-model")?.replace(/^"|"$/g, "").trim().slice(0, 100),
   };
 }
 

@@ -4,6 +4,7 @@ const schema = new mongoose.Schema({
   // The endpoint hash makes one browser subscription one device, even across tabs.
   _id: String,
   user: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+  sessionId: { type: mongoose.Schema.Types.ObjectId, index: true },
   endpoint: { type: String, required: true },
   keys: { p256dh: String, auth: String },
   lastActive: Date,

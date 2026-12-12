@@ -1,3 +1,4 @@
+import { Session } from "../src/models/Session.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { User } from '../src/models/User.js';
@@ -45,6 +46,7 @@ function query(value) {
   return {select(){return this},sort(){return this},limit(){return this},lean(){return Promise.resolve(value)},then(resolve,reject){return Promise.resolve(value).then(resolve,reject)}};
 }
 function database(t) {
+  t.mock.method(Session, "exists", async filter => filter._id === filter.user);
   t.mock.method(User,'find',filter=>query(users.filter(u=>matches(u,filter))));
   t.mock.method(User,'findOne',filter=>query(users.find(u=>matches(u,filter))??null));
   t.mock.method(User,'findById',id=>query(users.find(u=>u._id===String(id))??null));
@@ -160,9 +162,9 @@ test('socket authentication rejects the private account before presence registra
   const io=attachRealtime(createServer());
   try {
     const authenticate=io.of('/')._fns[0];
-    const error=await new Promise(resolve=>authenticate({data:{},handshake:{auth:{token:signAccessToken({_id:hidden}, true)}}},resolve));
+    const error=await new Promise(resolve=>authenticate({data:{},handshake:{auth:{token:signAccessToken({_id:hidden}, hidden)}}},resolve));
     assert.equal(error?.message,'Unauthorized');
-    const normalError=await new Promise(resolve=>authenticate({data:{},handshake:{auth:{token:signAccessToken({_id:a}, true)}}},resolve));
+    const normalError=await new Promise(resolve=>authenticate({data:{},handshake:{auth:{token:signAccessToken({_id:a}, a)}}},resolve));
     assert.equal(normalError,undefined);
   } finally { await new Promise(resolve=>io.close(resolve)); }
 });

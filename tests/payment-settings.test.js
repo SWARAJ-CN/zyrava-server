@@ -160,7 +160,7 @@ test("only admin tokens can view or edit settings; responses contain no secrets"
     (
       await fetch(url, {
         headers: {
-          Authorization: `Bearer ${signAccessToken({ _id: "000000000000000000000001" })}`,
+          Authorization: `Bearer ${signAccessToken({ _id: "000000000000000000000001" }, "000000000000000000000001")}`,
         },
       })
     ).status,

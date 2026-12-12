@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+import { endSessionConnections, deviceContext } from "./sessionDevices.js";
 import bcrypt from "bcryptjs";
 import { User } from "../models/User.js";
 import { Session } from "../models/Session.js";
@@ -36,7 +38,9 @@ async function issueSession(user, remember, meta) {
   const refreshToken = newRefreshToken();
   const expiresAt = refreshExpiry(remember);
 
+  const sessionId = new mongoose.Types.ObjectId();
   await Session.create({
+    _id: sessionId, signedInAt: new Date(), model: meta.model,
     user: user._id,
     tokenHash: hashToken(refreshToken),
     remember,
@@ -48,7 +52,7 @@ async function issueSession(user, remember, meta) {
 
   return {
     user: publicUser(user),
-    accessToken: signAccessToken(user),
+    accessToken: signAccessToken(user, sessionId),
     refreshToken,
     expiresAt,
   };
@@ -161,8 +165,8 @@ export async function loginSocialAccount(claims, { currentPassword, remember }, 
 export async function rotateSession(refreshToken, meta) {
   if (!refreshToken) throw new AppError(401, "Your session has expired. Sign in again.");
 
-  // Delete-then-issue makes replay of an old token fail immediately.
-  const session = await Session.findOneAndDelete({ tokenHash: hashToken(refreshToken) });
+  const oldHash = hashToken(refreshToken);
+  const session = await Session.findOne({ tokenHash: oldHash }).lean();
   if (!session || session.expiresAt.getTime() <= Date.now()) {
     throw new AppError(401, "Your session has expired. Sign in again.");
   }
@@ -173,12 +177,20 @@ export async function rotateSession(refreshToken, meta) {
   if ((session.authVersion ?? 0) !== (user.authVersion ?? 0)) {
     throw new AppError(401, "Your session has expired. Sign in again.");
   }
-  return issueSession(user, session.remember, meta);
+  const nextToken = newRefreshToken();
+  const expiresAt = refreshExpiry(session.remember);
+  const updates = { tokenHash: hashToken(nextToken), expiresAt, ...deviceContext(meta) };
+  // Compare and rotate in place. A concurrent revoke or replay cannot recreate the session.
+  const result = await Session.updateOne({ _id: session._id, tokenHash: oldHash,
+    expiresAt: mongoose.trusted({ $gt: new Date() }) }, { $set: updates });
+  if (!result.matchedCount) throw new AppError(401, "Your session has expired. Sign in again.");
+  return { user: publicUser(user), accessToken: signAccessToken(user, session._id), refreshToken: nextToken, expiresAt };
 }
 
 export async function revokeSession(refreshToken) {
   if (!refreshToken) return;
-  await Session.deleteOne({ tokenHash: hashToken(refreshToken) });
+  const removed = await Session.findOneAndDelete({ tokenHash: hashToken(refreshToken) });
+  if (removed) await endSessionConnections(removed.user, removed._id);
 }
 
 export async function findUser(userId) {

@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import { env } from "../config/env.js";
 import { validateAccessSession } from "../middleware/auth.js";
+import { Session } from "../models/Session.js";
 import { markSeen } from "../services/communityService.js";
 import { addSocket, removeSocket } from "./presence.js";
 import { setIo, userRoom } from "./rooms.js";
@@ -47,7 +48,9 @@ export function attachRealtime(httpServer) {
   io.use(async (socket, next) => {
     const token = String(socket.handshake.auth?.token ?? "");
     try {
-      socket.data.userId = (await validateAccessSession(token)).sub;
+      const claims = await validateAccessSession(token);
+      socket.data.userId = claims.sub;
+      socket.data.sessionId = claims.sid;
       // Reject before joining rooms or adding/broadcasting presence.
       await assertCommunityUser(socket.data.userId);
     } catch {
@@ -56,9 +59,23 @@ export function attachRealtime(httpServer) {
     return next();
   });
 
-  io.on("connection", (socket) => {
+  io.on("connection", async (socket) => {
     const userId = socket.data.userId;
+    await socket.join(`session:${userId}:${socket.data.sessionId}`);
+    // A logout can land between handshake validation and room membership.
+    try {
+      if (!await Session.exists({ _id: socket.data.sessionId, user: userId })) {
+        socket.emit("session:revoked");
+        socket.disconnect(true);
+        return;
+      }
+    } catch {
+      socket.disconnect(true);
+      return;
+    }
+    if (!socket.connected) return;
     socket.join(userRoom(userId));
+    registerRealtimeHandlers(socket);
 
     void presenceSnapshot(socket).catch(() => {});
 
@@ -73,7 +90,6 @@ export function attachRealtime(httpServer) {
     });
   });
 
-  registerRealtimeHandlers(io);
 
   return io;
 }
