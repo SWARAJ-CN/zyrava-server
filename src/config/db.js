@@ -37,7 +37,10 @@ export async function connectDb() {
     maxPoolSize: 10,
     minPoolSize: 1,
     maxIdleTimeMS: 30_000,
-    serverSelectionTimeoutMS: 8_000,
+    // Give a slow IPv4 connection time to finish before trying the other
+    // address family on networks that also advertise an IPv6 route.
+    autoSelectFamilyAttemptTimeout: 3_000,
+    serverSelectionTimeoutMS: 30_000,
     socketTimeoutMS: 45_000,
     autoIndex: manageIndexes,
   });

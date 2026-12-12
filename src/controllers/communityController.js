@@ -75,8 +75,8 @@ export const respondRequest = asyncHandler(async (req, res) => {
 });
 
 export const sendMessage = asyncHandler(async (req, res) => {
-  const { conversationId, text, clientId, attachmentId, replyTo } = req.valid.body;
-  const result = await community.sendMessage(req.userId, conversationId, text, clientId, attachmentId, replyTo);
+  const { conversationId, text, clientId, attachmentId, replyTo, viewOnce } = req.valid.body;
+  const result = await community.sendMessage(req.userId, conversationId, text, clientId, attachmentId, replyTo, viewOnce);
 
   if (!result.duplicate) {
     await push.messageDelivered(req.userId, result.memberIds, result.message);

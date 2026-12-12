@@ -104,17 +104,17 @@ test('a block prevents messages, media grants and typing from either side until 
  await blockChat(peer,thread,true);await blockChat(owner,thread,false);assert.deepEqual(conversation.blockedBy,[peer]);await assert.rejects(authorizeConversation(owner,thread),/unavailable/);
  await blockChat(peer,thread,false);assert.ok(await authorizeConversation(owner,thread));
 });
-test('validators reject forged actions and accept up to 100 MB audio/video',()=>{
+test('validators reject forged actions and accept up to 1.5 GB chat media',()=>{
  const envelope=body=>({body,query:{},params:{}});const base={conversationId:thread,messageId:id};
  assert.equal(editMessageSchema.safeParse(envelope({...base,text:'New',from:peer})).success,false);
  assert.equal(reactMessageSchema.safeParse(envelope({...base,emoji:'🔥'})).success,false);
  assert.equal(deleteMessageSchema.safeParse(envelope({...base,scope:'everyone'})).success,true);
- for(const kind of ['audio','video']) {
-  assert.equal(MEDIA_LIMITS[kind],100_000_000);
-  assert.equal(uploadSchema.safeParse(envelope({purpose:'chat',conversation:thread,kind,name:'media.mp4',size:100_000_000})).success,true);
-  assert.equal(uploadSchema.safeParse(envelope({purpose:'chat',conversation:thread,kind,name:'media.mp4',size:100_000_001})).success,false);
-  const upload={kind,purpose:'chat',publicId:'test'};const resource={public_id:'test',resource_type:'video',type:'authenticated',format:'mp4',bytes:100_000_000,width:kind==='video'?640:0,height:kind==='video'?480:0};
-  assert.equal(verifyMediaResource(upload,resource).bytes,100_000_000);assert.throws(()=>verifyMediaResource(upload,{...resource,bytes:100_000_001}));
+ for(const kind of ['audio','video','image']) {
+  assert.equal(MEDIA_LIMITS[kind],1_500_000_000);
+  assert.equal(uploadSchema.safeParse(envelope({purpose:'chat',conversation:thread,kind,name:'media.mp4',size:1_500_000_000})).success,true);
+  assert.equal(uploadSchema.safeParse(envelope({purpose:'chat',conversation:thread,kind,name:'media.mp4',size:1_500_000_001})).success,false);
+  const upload={kind,purpose:'chat',publicId:'test'};const resource={public_id:'test',resource_type:kind==='image'?'image':'video',type:'authenticated',format:kind==='image'?'png':'mp4',bytes:1_500_000_000,width:kind==='audio'?0:640,height:kind==='audio'?0:480};
+  assert.equal(verifyMediaResource(upload,resource).bytes,1_500_000_000);assert.throws(()=>verifyMediaResource(upload,{...resource,bytes:1_500_000_001}));
  }
  assert.deepEqual(toMessageItem({_id:id,conversation:thread,from:owner,text:'secret',attachment:{url:'secret'},deletedAt:new Date(),readBy:[]},peer).attachment,null);
 });

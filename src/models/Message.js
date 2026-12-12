@@ -20,6 +20,10 @@ const messageSchema = new mongoose.Schema(
     hiddenFor: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     reactions: { type: Map, of: String, default: () => ({}) },
     revision: { type: Number, default: 0 },
+    viewOnce: { type: Boolean, default: false },
+    openedAt: { type: Date, default: null },
+    viewSessionHash: { type: String, select: false },
+    viewSessionExpires: Date,
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
     /** The sender's optimistic id, echoed back so the client can de-duplicate. */

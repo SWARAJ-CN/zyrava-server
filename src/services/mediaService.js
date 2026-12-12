@@ -5,7 +5,8 @@ import mongoose from "mongoose";
 import { MediaUpload } from "../models/MediaUpload.js";
 import { AppError } from "../utils/http.js";
 
-export const MEDIA_LIMITS = { avatar: 5 * 1024 ** 2, image: 10 * 1024 ** 2, video: 100 * 1000 ** 2, audio: 100 * 1000 ** 2 };
+export const CHAT_MEDIA_MAX_BYTES = 1_500_000_000;
+export const MEDIA_LIMITS = { avatar: 5 * 1024 ** 2, image: CHAT_MEDIA_MAX_BYTES, video: CHAT_MEDIA_MAX_BYTES, audio: CHAT_MEDIA_MAX_BYTES };
 const FORMATS = { image: ["jpg", "jpeg", "png", "webp", "gif", "heic", "avif"], video: ["mp4", "mov", "webm", "mkv"], audio: ["mp3", "m4a", "mp4", "aac", "wav", "ogg", "flac", "webm"] };
 export function mediaOptions(upload) {
   return { resource_type: upload.kind === "image" ? "image" : "video", type: upload.purpose === "chat" ? "authenticated" : "upload" };
@@ -17,14 +18,20 @@ function configured() {
 }
 
 export async function beginUpload(owner, input) {
-  const config = configured();
+  configured();
   const maxBytes = MEDIA_LIMITS[input.purpose === "avatar" ? "avatar" : input.kind];
   if (input.size > maxBytes) throw new AppError(413, `Choose a file smaller than ${Math.round(maxBytes / 1000 ** 2)} MB.`);
   const publicId = `zyrava/${input.purpose}/${randomUUID()}`;
-  const upload = await MediaUpload.create({ owner, ...input, publicId, expiresAt: new Date(Date.now() + 60 * 60 * 1000) });
+  const upload = await MediaUpload.create({ owner, ...input, publicId, expiresAt: new Date(Date.now() + (input.purpose === "chat" ? 24 : 1) * 60 * 60 * 1000) });
+  return signedGrant(upload);
+}
+
+export function signedGrant(upload) {
+  const config = configured();
+  const maxBytes = MEDIA_LIMITS[upload.purpose === "avatar" ? "avatar" : upload.kind];
   const options = mediaOptions(upload);
-  const params = { public_id: publicId, timestamp: Math.floor(Date.now() / 1000), overwrite: false,
-    type: options.type, allowed_formats: FORMATS[input.kind].join(",") };
+  const params = { public_id: upload.publicId, timestamp: Math.floor(Date.now() / 1000), overwrite: false,
+    type: options.type, allowed_formats: FORMATS[upload.kind].join(",") };
   return { uploadId: String(upload._id), url: `https://api.cloudinary.com/v1_1/${config.cloud_name}/${options.resource_type}/upload`,
     fields: { ...params, api_key: config.api_key, signature: cloudinary.utils.api_sign_request(params, config.api_secret) }, maxBytes };
 }

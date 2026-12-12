@@ -102,8 +102,16 @@ export async function loginAccount(input, meta) {
   return result;
 }
 
+function googleAvatar(picture) {
+  if (typeof picture !== "string" || !URL.canParse(picture)) return null;
+  const url = new URL(picture);
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".googleusercontent.com") || url.username || url.password || url.port) return null;
+  return { source: "google", url: url.href };
+}
+
 export async function loginSocialAccount(claims, { currentPassword, remember }, meta) {
   const firebaseUid = claims.uid;
+  const photo = googleAvatar(claims.picture);
   let user = await User.findOne({ firebaseUid });
   if (!user) {
     const email = claims.email?.trim().toLowerCase();
@@ -127,6 +135,7 @@ export async function loginSocialAccount(claims, { currentPassword, remember }, 
       try {
         user = await User.create({
           firebaseUid,
+          avatar: photo,
           name: claims.name?.trim().slice(0, 80) || undefined,
           email: claims.email_verified === true ? email : undefined,
         });
@@ -136,6 +145,14 @@ export async function loginSocialAccount(claims, { currentPassword, remember }, 
         if (!user) throw new AppError(409, "This email is already in use. Please sign in again.");
       }
     }
+  }
+  if (photo && !user.googlePhotoDisabled && (!user.avatar || user.avatar.source === "google") && user.avatar?.url !== photo.url) {
+    // Match the observed photo so a concurrent upload or removal takes precedence.
+    user = await User.findOneAndUpdate(
+      { _id: user._id, avatar: user.avatar ?? null, googlePhotoDisabled: { $ne: true } },
+      { $set: { avatar: photo } }, { new: true }
+    ) ?? await User.findOne({ firebaseUid });
+    if (!user) throw new AppError(404, "Account not found.");
   }
   await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
   return issueSession(user, remember, meta);

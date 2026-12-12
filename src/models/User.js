@@ -18,6 +18,7 @@ const userSchema = new mongoose.Schema(
       index: { unique: true, sparse: true },
     },
     avatar: { type: mongoose.Schema.Types.Mixed, default: null },
+    googlePhotoDisabled: { type: Boolean, default: false },
     hidePublicProfile: { type: Boolean, default: false },
     hideFromChat: { type: Boolean, default: false },
     personalAccount: { type: Boolean, default: false },

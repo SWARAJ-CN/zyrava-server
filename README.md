@@ -233,12 +233,10 @@ client for the new `/api/media/*` and `/api/profile/*` routes.
 - Previews stay local until **Confirm & send**. Voice messages support hold,
   slide left to cancel, slide up to lock, and tap for hands-free recording.
   Releasing or stopping opens the preview; nothing uploads automatically.
-- Limits: profile images 5 MiB; chat audio/video 100 MB (100,000,000 bytes).
-  The configured Cloudinary account limits images to 10 MiB. Chat selections
-  can be up to 100 MB: oversized still JPEG/PNG/WebP files are resized to at
-  most 2400px and compressed locally after confirmation. Oversized animated
-  images and formats that cannot be safely converted receive a limit error.
-  The server checks actual Cloudinary metadata before accepting media.
+- Chat audio, video and image uploads support up to 1.5 GB (1,500,000,000 bytes)
+  per file at the application layer. Cloudinary must allow that size for both
+  image and video resources (audio uses video storage). The client sends larger
+  files in 16 MiB chunks. Profile images have a separate 5 MiB limit.
 - Images use signed `f_auto,q_auto` delivery URLs. Chat images are limited to
   1200px; profile photos use a 320px automatic square crop. These URLs must not
   be transformed again by a client image helper, which would invalidate the
@@ -270,7 +268,7 @@ message persistence, retry behavior, optimized URLs, and cancellation cleanup.
   visible message page again so offline clears/deletes are reflected.
 
 `node --test tests/chat-actions.test.js` exercises permissions, edit deadlines,
-reactions, replies, private deletion/clearing, blocks, and 100 MB media limits.
+reactions, replies, private deletion/clearing, blocks, and 1.5 GB chat media limits.
 
 ### Web Push
 

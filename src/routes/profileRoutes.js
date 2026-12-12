@@ -43,7 +43,7 @@ profileRoutes.post("/avatar", requireAuth, verifyCsrf, chatRequestLimiter, valid
   const upload = uploadId ? await claimUpload(req.userId, uploadId, "avatar", req.userId) : null;
   let previous;
   try {
-    previous = await User.findByIdAndUpdate(req.userId, { $set: { avatar: upload?.attachment ?? null } });
+    previous = await User.findByIdAndUpdate(req.userId, { $set: { avatar: upload?.attachment ?? null, googlePhotoDisabled: !upload } });
     if (!previous) throw new AppError(404, "Account not found.");
   } catch(error) {
     if (upload) await MediaUpload.updateOne({ _id: upload._id, usedBy: upload.usedBy }, { $set: { usedBy: null } });

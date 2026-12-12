@@ -11,7 +11,7 @@ import * as media from "../services/mediaService.js";
 const id = z.string().regex(/^[a-f\d]{24}$/i);
 const envelope = body => z.object({ body, query: z.object({}).strict(), params: z.object({}).strict() });
 export const uploadSchema = envelope(z.object({ purpose: z.enum(["chat", "avatar"]), kind: z.enum(["image", "video", "audio"]),
-  conversation: id.optional(), name: z.string().trim().min(1).max(120), size: z.number().int().positive().max(100 * 1000 ** 2),
+  conversation: id.optional(), name: z.string().trim().min(1).max(120), size: z.number().int().positive().max(media.CHAT_MEDIA_MAX_BYTES),
 }).strict().refine(v => v.purpose === "avatar" ? v.kind === "image" && !v.conversation : !!v.conversation, "Choose a conversation or profile photo."));
 const reference = envelope(z.object({ uploadId: id }).strict());
 export const mediaRoutes = Router();
@@ -24,6 +24,13 @@ mediaRoutes.post("/sign", validate(uploadSchema), asyncHandler(async(req,res) =>
     await authorizeConversation(req.userId, req.valid.body.conversation);
   }
   res.json(await media.beginUpload(req.userId, req.valid.body));
+}));
+mediaRoutes.post("/renew", validate(reference), asyncHandler(async(req,res) => {
+  const row = await media.ownedUpload(req.userId, req.valid.body.uploadId);
+  if (row.purpose !== "chat" || row.usedBy || row.attachment) throw new AppError(409, "This upload is no longer pending.");
+  await assertCommunityUser(req.userId);
+  await authorizeConversation(req.userId, row.conversation);
+  res.json(media.signedGrant(row));
 }));
 mediaRoutes.post("/complete", validate(reference), asyncHandler(async(req,res) => {
   const row = await media.ownedUpload(req.userId, req.valid.body.uploadId);

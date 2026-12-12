@@ -25,7 +25,9 @@ function accounts(t, initial = []) {
     return row;
   });
   t.mock.method(User, "findOneAndUpdate", async (filter, update) => {
-    const row = rows.find(item => Object.entries(filter).every(([k,v]) => (item[k] ?? null) === v));
+    const row = rows.find(item => Object.entries(filter).every(([key, value]) =>
+      value && typeof value === "object" && "$ne" in value ? item[key] !== value.$ne : (item[key] ?? null) === value
+    ));
     return row ? Object.assign(row, update.$set) : null;
   });
   t.mock.method(User, "updateOne", async () => ({}));
@@ -44,6 +46,29 @@ test("first and returning social sign-ins use the same Zyrava account and sessio
   assert.equal(sessions.mock.calls[0].arguments[0].remember, true);
   assert.ok(first.accessToken && first.refreshToken);
   await assert.rejects(loginAccount({ identifier: claims.email, password: "zyrava-invalid-password" }, meta), {status:401});
+});
+
+test("Google photos become the profile photo for new and returning accounts", async t => {
+  const { rows } = accounts(t);
+  const picture = "https://lh3.googleusercontent.com/a/photo";
+  const signIn = photo => loginSocialAccount({ ...claims, picture: photo }, input, meta);
+  assert.equal((await signIn(picture)).user.avatarUrl, picture);
+  rows[0].avatar = null; // Account created before provider photos were saved.
+  assert.equal((await signIn(picture)).user.avatarUrl, picture);
+  assert.equal((await signIn(picture + "2")).user.avatarUrl, picture + "2");
+
+  rows[0].avatar = { id: "upload", url: "https://res.cloudinary.com/example/profile.jpg" };
+  assert.equal((await signIn(picture)).user.avatarUrl, rows[0].avatar.url);
+  assert.equal(rows[0].avatar.id, "upload");
+  rows[0].avatar = null;
+  rows[0].googlePhotoDisabled = true;
+  assert.equal((await signIn(picture)).user.avatarUrl, null);
+});
+
+test("an unrelated picture URL is ignored on Google sign-in", async t => {
+  accounts(t);
+  const result = await loginSocialAccount({ ...claims, picture: "https://example.com/photo" }, input, meta);
+  assert.equal(result.user.avatarUrl, null);
 });
 
 test("linking a password account needs its current password and preserves its ID", async t => {

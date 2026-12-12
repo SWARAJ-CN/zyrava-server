@@ -58,7 +58,11 @@ function messageItem(message, viewerId, reply = null) {
     conversationId: asId(message.conversation),
     from: asId(message.from),
     text: message.deletedAt ? "" : message.text,
-    attachment: message.deletedAt ? null : message.attachment ?? null,
+    attachment: message.deletedAt ? null : message.viewOnce && message.attachment
+      ? { kind: message.attachment.kind, name: message.attachment.name, url: "", id: "", width: 0, height: 0, bytes: 0, duration: 0 }
+      : message.attachment ?? null,
+    viewOnce: !!message.viewOnce,
+    openedAt: message.openedAt ?? null,
     reply: message.deletedAt ? null : reply,
     editedAt: message.editedAt ?? null,
     deleted: !!message.deletedAt,
@@ -407,7 +411,7 @@ export async function listMessages(viewerId, conversationId, before) {
   return rows.reverse().map(message => messageItem(message, viewerId, message.replyTo ? byId.get(asId(message.replyTo)) ?? { id: asId(message.replyTo), from: "", text: "", kind: null, deleted: true } : null));
 }
 
-export async function sendMessage(viewerId, conversationId, text, clientId = "", attachmentId = null, replyTo = null) {
+export async function sendMessage(viewerId, conversationId, text, clientId = "", attachmentId = null, replyTo = null, viewOnce = false) {
   const clean = String(text ?? "").trim();
   if (!clean && !attachmentId) throw new AppError(422, "Write a message first.");
   if (clean.length > MAX_MESSAGE) {
@@ -452,6 +456,7 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
     from: viewerId,
     text: clean,
     attachment: upload?.attachment ?? null,
+    viewOnce: !!upload && viewOnce,
     replyTo: reply?._id ?? null,
     clientId: clientRef,
     readBy: [viewerId],
@@ -473,14 +478,16 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
     }
   );
 
+  const item = messageItem(message, viewerId, replyView(reply));
   return {
-    message: messageItem(message, viewerId, replyView(reply)),
+    message: item,
     raw: {
       id: asId(message._id),
       conversationId: asId(message.conversation),
       from: asId(message.from),
       text: message.text,
-    attachment: message.attachment ?? null,
+      attachment: item.attachment,
+      viewOnce: !!message.viewOnce,
       clientId: message.clientId ?? "",
       createdAt: message.createdAt,
     },
