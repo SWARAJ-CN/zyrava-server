@@ -1,19 +1,18 @@
-import { spawn } from "node:child_process";
+import "dotenv/config";
+import { execFile } from "node:child_process";
 import { existsSync, createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { openMediaStream } from "../services/mediaTransport.js";
 import { block, classifyText, ChatSafetyError } from "./policy.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const python = process.env.MODERATION_PYTHON || join(root, ".moderation-venv/bin/python");
 const weights = join(root, ".moderation-cache/whisper-tiny/model.bin");
 let worker;
-let active;
-let idleTimer;
 let queue = Promise.resolve();
 let lastCheck = null;
 
@@ -30,70 +29,54 @@ export function mediaStatus() {
   return lastCheck ? "ready" : "installed";
 }
 
-function start() {
-  const child = spawn(python, ["-I", "-u", join(root, "moderation/worker.py")], {
-    cwd: root, stdio: ["pipe", "pipe", "ignore"],
-    env: { PATH: process.env.PATH, HF_HUB_OFFLINE: "1", OMP_NUM_THREADS: "2", OPENBLAS_NUM_THREADS: "1" },
-  });
-  const lost = () => {
-    if (worker !== child) return;
-    worker = null;
-    active?.reject(new ChatSafetyError("scan_unavailable"));
-    active = null;
-  };
-  child.once("error", lost);
-  child.once("exit", lost);
-  child.stdin.on("error", lost);
-  createInterface({ input: child.stdout }).on("line", line => {
-    if (worker !== child || !active) return;
-    try {
-      const result = JSON.parse(line);
-      if (result.ok !== true || !Array.isArray(result.text) || typeof result.explicit !== "boolean") throw new Error();
-      active.resolve(result);
-    } catch {
-      active.reject(new ChatSafetyError("scan_unavailable"));
-    }
-    active = null;
-    // Give memory back to small API hosts between bursts of attachments.
-    idleTimer = setTimeout(() => {
-      if (!active && worker === child) {
-        worker = null;
-        child.kill();
+// Each pass owns one process and one reply. Wait for it to exit so the
+// visual models and Whisper never compete for the same memory on small hosts.
+function analyzePass(file, kind) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(python, ["-I", "-u", join(root, "moderation/worker.py")], {
+      cwd: root, timeout: 300000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
+      env: { PATH: process.env.PATH, HF_HUB_OFFLINE: "1", OMP_NUM_THREADS: "2", OPENBLAS_NUM_THREADS: "1", MALLOC_ARENA_MAX: "2" },
+    }, (error, stdout) => {
+      if (worker === child) worker = null;
+      if (error) {
+        // Do not pass stderr, paths or extracted content through to logs.
+        return reject(Object.assign(new Error("Scanner process failed"), {
+          code: error.signal === "SIGKILL" ? "WORKER_KILLED" : "WORKER_EXIT",
+        }));
       }
-    }, 120000);
-    idleTimer.unref();
+      try {
+        const result = JSON.parse(stdout);
+        if (result.ok !== true || result.kind !== kind || typeof result.hasAudio !== "boolean" ||
+            !Array.isArray(result.text) || typeof result.explicit !== "boolean" ||
+            ((kind === "audio" || kind === "soundtrack") && !result.hasAudio)) throw new Error();
+        resolve(result);
+      } catch {
+        reject(Object.assign(new Error("Scanner could not analyze file"), { code: "WORKER_RESULT" }));
+      }
+    });
+    worker = child;
+    // execFile reports startup failures and broken pipes via its callback.
+    child.stdin.on("error", () => child.kill());
+    child.stdin.end(JSON.stringify({ file, kind }) + "\n");
   });
-  return child;
 }
 
-function analyze(file, kind) {
-  clearTimeout(idleTimer);
-  worker ??= start();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => worker?.kill("SIGKILL"), 300000);
-    active = {
-      resolve: result => { clearTimeout(timer); resolve(result); },
-      reject: error => { clearTimeout(timer); reject(error); },
-    };
-    worker.stdin.write(JSON.stringify({ file, kind }) + "\n");
-  });
+export async function analyze(file, kind) {
+  const result = await analyzePass(file, kind);
+  if (!result.explicit && kind !== "audio" && result.hasAudio) {
+    const soundtrack = await analyzePass(file, "soundtrack");
+    result.text = result.text.concat(soundtrack.text);
+  }
+  return result;
 }
 
 export function stopScanner() {
-  clearTimeout(idleTimer);
   worker?.kill();
 }
 
 async function download(url, path) {
-  const source = new URL(url);
-  if (source.protocol !== "https:" || source.hostname !== "res.cloudinary.com" || !source.pathname.includes("/authenticated/")) {
-    throw new ChatSafetyError("scan_unavailable");
-  }
-  const response = await fetch(source, {
-    redirect: "error", credentials: "omit", signal: AbortSignal.timeout(180000),
-  });
-  if (!response.ok || !response.body) throw new ChatSafetyError("scan_unavailable");
-  await pipeline(response.body, async function* (stream) {
+  const response = await openMediaStream(url);
+  await pipeline(response, async function* (stream) {
     let size = 0;
     for await (const chunk of stream) {
       size += chunk.length;
@@ -132,9 +115,10 @@ async function scan(attachment, context) {
     stage = "media analysis";
     result = await analyze(file, attachment.kind);
     lastCheck = true;
-  } catch {
+  } catch (error) {
     // Keep URLs, filenames, file contents and worker output out of logs.
-    console.warn("[moderation] Safety check failed during " + stage + ".");
+    const code = /^(?:E[A-Z_]{2,24}|HTTP_\d{3}|ABORT_ERR|WORKER_KILLED|WORKER_EXIT|WORKER_RESULT)$/.test(error?.code) ? " (" + error.code + ")" : "";
+    console.warn("[moderation] Safety check failed during " + stage + code + ".");
     lastCheck = false;
     throw new ChatSafetyError("scan_unavailable");
   } finally {
@@ -143,7 +127,7 @@ async function scan(attachment, context) {
   await enforceAnalysis(result, context);
 }
 
-// One resident CPU worker. Keep model inference and decoding off the API event loop.
+// Serialize attachments to bound decoder and model memory across concurrent uploads.
 export function scanAttachment(attachment, context) {
   const next = queue.then(() => scan(attachment, context));
   queue = next.catch(() => {});

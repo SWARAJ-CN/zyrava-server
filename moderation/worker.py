@@ -8,10 +8,8 @@ warnings.simplefilter("ignore")
 output = sys.stdout
 sys.stdout = sys.stderr
 import av
-import cv2
 import numpy as np
 
-cv2.setNumThreads(1)
 root = Path(__file__).resolve().parent.parent
 visual = ocr = speech = qr = None
 explicit_labels = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED",
@@ -20,7 +18,9 @@ explicit_labels = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_E
 
 def inspect_frame(image, full, record):
     global visual, ocr, qr
+    import cv2
     if visual is None:
+        cv2.setNumThreads(1)
         from nudenet import NudeDetector
         visual = NudeDetector()
     if any(hit["class"] in explicit_labels and hit["score"] >= .75 for hit in visual.detect(image)):
@@ -76,18 +76,20 @@ def scan(file, kind):
     with open(file, "rb") as data, av.open(data, options={"protocol_whitelist": "pipe"}) as media:
         video = media.streams.video[0] if media.streams.video else None
         audio = media.streams.audio[0] if media.streams.audio else None
-        if (kind != "audio" and video is None) or (kind == "audio" and (video or not audio)):
+        # Node runs a separate speech pass for clips with sound. Each pass
+        # opens the same private file and must decode its requested stream.
+        speech_pass = kind in ("audio", "soundtrack")
+        stream = audio if speech_pass else video
+        if stream is None or (kind == "audio" and video is not None):
             raise ValueError()
-        streams = [s for s in (video, audio) if s is not None]
-        for stream in streams:
-            stream.thread_count = 2
+        stream.thread_count = 2
         resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
         frames = 0
         next_visual = next_text = 0
         samples = []
         count = 0
         heard = False
-        for frame in media.decode(*streams):
+        for frame in media.decode(stream):
             if isinstance(frame, av.VideoFrame):
                 if frame.width * frame.height > 24000000:
                     raise ValueError()
@@ -100,7 +102,7 @@ def scan(file, kind):
                                        height=max(1, int(frame.height * ratio)), format="bgr24").to_ndarray()
                 full = frames == 1 or stamp >= next_text
                 if inspect_frame(image, full, record):
-                    return {"ok": True, "explicit": True, "text": []}
+                    return {"ok": True, "explicit": True, "text": [], "hasAudio": audio is not None}
                 next_visual = stamp + (.25 if kind == "image" else 1)
                 if full:
                     next_text = stamp + 3
@@ -114,19 +116,18 @@ def scan(file, kind):
                         transcribe(chunk_audio, record)
                         samples = [chunk_audio[-32000:]]
                         count = 32000
-        if (video and not frames) or (audio and not heard):
+        if (not speech_pass and not frames) or (speech_pass and not heard):
             raise ValueError()
         if samples:
             transcribe(np.concatenate(samples), record)
-    return {"ok": True, "explicit": False, "text": found}
+    return {"ok": True, "explicit": False, "text": found, "hasAudio": audio is not None}
 
 
 if __name__ == "__main__":
-    for line in sys.stdin:
-        try:
-            item = json.loads(line)
-            answer = scan(item["file"], item["kind"])
-        except Exception:
-            answer = {"ok": False}
-        print(json.dumps(answer), file=output, flush=True)
-        answer = None
+    try:
+        item = json.load(sys.stdin)
+        answer = scan(item["file"], item["kind"])
+        answer["kind"] = item["kind"]
+    except Exception:
+        answer = {"ok": False}
+    print(json.dumps(answer), file=output, flush=True)

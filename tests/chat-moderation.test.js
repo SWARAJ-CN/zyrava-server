@@ -1,4 +1,5 @@
 import test from "node:test";
+import https from "node:https";
 import assert from "node:assert/strict";
 import { Conversation } from "../src/models/Conversation.js";
 import { Message } from "../src/models/Message.js";
@@ -129,7 +130,7 @@ test("media detections use the same policy without retaining a transcript or ima
 
 test("checks that cannot run are retryable and never produce a fraud report", async t => {
   const reports = t.mock.method(ChatReport, "create", assert.fail);
-  const download = t.mock.method(globalThis, "fetch", assert.fail);
+  const download = t.mock.method(https, "get", assert.fail);
   await assert.rejects(scanAttachment({ url: "https://example.org/untrusted", kind: "image" }, context), { category: "scan_unavailable" });
   await assert.rejects(moderateText("https://example.org", context), { category: "scan_unavailable" });
   assert.equal(download.mock.callCount() + reports.mock.callCount(), 0);

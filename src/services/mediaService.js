@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { moderateText } from "../moderation/policy.js";
+import { mediaAgent } from "./mediaTransport.js";
 import { scanAttachment } from "../moderation/media.js";
 import { v2 as cloudinary } from "cloudinary";
 import { randomUUID } from "node:crypto";
@@ -72,7 +73,7 @@ export async function finishUpload(owner, id) {
   const upload = await ownedUpload(owner, id);
   if (upload.attachment && (upload.purpose !== "chat" || upload.chatApproved)) return upload.attachment;
   let resource;
-  try { resource = await cloudinary.api.resource(upload.publicId, { ...mediaOptions(upload), timeout: 15000 }); }
+  try { resource = await cloudinary.api.resource(upload.publicId, { ...mediaOptions(upload), agent: mediaAgent, timeout: 15000 }); }
   catch { throw new AppError(422, "The upload has not finished. Please try again."); }
   verifyMediaResource(upload, resource);
   const attachment = attachmentView(upload, resource);
@@ -105,7 +106,7 @@ export async function discardUpload(owner, id) {
   const row = await MediaUpload.findOneAndUpdate({ _id: id, owner, usedBy: null }, { $set: { usedBy: "discarding" } }, { new: true });
   if (!row) return;
   try {
-    await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), invalidate: true });
+    await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), agent: mediaAgent, invalidate: true });
     // Retain the grant until its signature expires: a canceled browser request
     // may still finish uploading, and must be picked up by cleanup later.
     await MediaUpload.updateOne({ _id: row._id, usedBy: "discarding" }, { $set: { usedBy: "discarded" } });
@@ -123,7 +124,7 @@ export async function cleanupUploads() {
     const row = await MediaUpload.findOneAndUpdate({ _id: candidate._id, usedBy: candidate.usedBy }, { $set: { usedBy: "cleaning" } }, { new: true });
     if (!row) continue;
     try {
-      await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), invalidate: true });
+      await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), agent: mediaAgent, invalidate: true });
       await MediaUpload.deleteOne({ _id: row._id, usedBy: "cleaning" });
     } catch(error) {
       await MediaUpload.updateOne({ _id: row._id, usedBy: "cleaning" }, { $set: { usedBy: candidate.usedBy } });

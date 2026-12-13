@@ -28,21 +28,39 @@ export const termsByLanguage = {
     i-will-stab-you i-will-shoot-you i-will-find-and-kill-you
     send-me-porn send-me-a-dick-pic show-me-your-boobs
     send-sex-videos sex-chat sext-me porn-video porn-videos porn-pics hentai pussy-fucker
+    fk,fk-you,fkkk,fahh,fahhhhhhhh,gay,lesbian,condom
   `,
   ml: `
     ഫക്ക് മൈര് മൈരേ മൈരു മൈരൻ മൈരനേ മയിരേ മയിര് മയിരു മയിരൻ മൈരന്മാരെ
     തായോളി തായോളീ തായോളികളെ പൂറിമോൻ പൂറിമോനെ പൂറിമോളെ പൂറിമക്കളെ
     പുണ്ട പുണ്ടച്ചി കുണ്ണ കുണ്ണേ പൂറേ പൂറി ഊമ്പൻ ഊമ്പാ ഊമ്പടാ ഊമ്പി തെണ്ടി പട്ടിത്തായോളി പട്ടിമോനെ മൈരേടാ മൈരേടി മൈരാണ്
-    myr myre myru myraanu myreda myree myranu myran myrane myrandi maire mairu mairan mairane mayir mayire mayiru mayiran
+    myr myra myre myru myraanu myreda myree myranu myran myrane myrandi maire mairu mairan mairane mayir mayire mayiru mayiran
     thayoli thaayoli thayoli-mone thayolimon thayolikal thayolee thayolii thayoliye thayyoli thayyolee
-    poorimone poorimol poorimole poorimon poori-mone poori-mol poori-mole
+    poorimone poorimol poorimole poorimon poori-mone poori-mol poori-mole poor pari 
     punda punde pundamone pundachi kunna kunnayoli oomban oombe oombada oombiya oomby thendi
     മൈരാ മൈരന് മൈരൻമാർ മൈരന്മാർ പൂറിമോൾ അവരാതി പൂറിമോനേ വാണമേ പട്ടിമോൻ പട്ടിമോളെ കഴുവേറി കഴുവേറിമോനെ
-    നിന്നെ-കൊല്ലും നിന്നെ-കൊന്നുകളയും പോയി-ചാവ് പോടാ-പട്ടി പോടീ-പട്ടി
+    നിന്നെ-കൊല്ലും നിന്നെ-കൊന്നുകളയും പോയി-ചാവ് പോടാ-പട്ടി പോടീ-പട്ടി 
+    മൈരൻ, മൈരന്മാർ, മൈരത്തരം, മൈരപ്പണി, മൈരപ്പൻ,മയിരൻ, മയിരന്മാർ, മയിരത്തരം, മയിരപ്പണി,
+    തായോളി, തായോളിപ്പണി, തായോളിത്തരം, തായോളിമോൻ,പൂറൻ, പൂറത്തരം, പൂറപ്പൻ, പൂറിച്ചി,പുണ്ടൻ, പുണ്ടന്മാർ, പുണ്ടപ്പണി,
+    കുണ്ണൻ, കുണ്ണമോൻ, കുണ്ണപ്പൻ, കുണ്ണത്തരം,ഊമ്പൻ, ഊമ്പത്തി, ഊമ്പിത്തരം,അവരാതി, അവരാതിപ്പണി,കഴുവേറി, കഴുവേറിത്തരം,
+    തെണ്ടിപ്പട്ടി, പട്ടിത്തെണ്ടി,നായിന്റെ മോൻ, നായിന്റെ മകൾ,
+    പട്ടിക്കഴുവേറി, നാറി, നാറിയവൻ,കുണ്ടൻ, കുണ്ടച്ചി, കൊണച്ചൻ,പുലയാടി, പുലയാടിമോൻ
     myreyy myrda myreeda myrante mayre mayraanu mairandi mairanu myrmaar
     thayyoly thayoly thayolikale thayolida poori-monan poorimonee poorimolay poorimonu
     kunnayile oombu oombikko oombeda oombi thendii polayadi polayadi-mone
     kazhuveri kazhuveride-mone ninte-amma-yude-poottil nee-poyi-chaavu ninne-kollum poda-patti podi-patti
+    kotham kundachi nari para-naari nayi nayinte-mone patti pattikkondayavan 
+    mairan, mairanu, mairante, mairanmar, mairatharam,
+    mayiran, mayirante, mayiranmar, mayiratharam,myratharam, myrappan, myrappani, myranmar,
+    thayolippan, thayolippani, thayolitharam,thayolimone, thayolimol, thayolida,
+    pooriyavan, pooran, pooratharam, poorappan,poorichi, poorimakkal, poorimaar,
+    pundam, pundanmar, pundappan, pundatharam,pundachi, pundichchi, pundimon,
+    kunnan, kunnappan, kunnatharam, kunnamone,oombathi, oombitharam, oombippan, oombippikkuka,
+    thenditharam, thendippatti, thendimon,avaraathi, avaraathippani, avaraathitharam,
+    kazhuveritharam, kazhuverippan,pattithendi, pattikkazhuveri, pattimone,
+    nayinte mone, nayinte mole, nayinte piller,naari, naariyavan, naariyaval,
+    kundan, kundachi, kundappan,polayadi, polayadimone, polayadimol,poyi chaavu, poda pattii, podi pattii,
+    thuni-ellatha,dress-illatha,ninte-poov,ninte-sathanam,ninte-sanam,condom
   `,
   ta: `
     ஃபக் புண்டை புண்ட புண்டையா புண்டையே புண்டமவனே புண்டாமவனே புண்டையன் புண்டையோளி புண்டைடா

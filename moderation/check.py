@@ -1,11 +1,10 @@
 """Offline smoke check using generated examples, without reading any chat data."""
-import json
 import subprocess
-import sys
 import tempfile
 import wave
 from pathlib import Path
 
+import av
 import cv2
 import numpy as np
 
@@ -28,14 +27,20 @@ with tempfile.TemporaryDirectory() as folder:
     with wave.open(str(directory / "silence.wav"), "wb") as audio:
         audio.setparams((1, 2, 16000, 32000, "NONE", "uncompressed"))
         audio.writeframes(bytes(64000))
-    examples = [("music.png", "image"), ("media", "image"), ("music.mp4", "video"), ("silence.wav", "audio")]
-    commands = [json.dumps({"file": str(directory / name), "kind": kind}) for name, kind in examples]
-    worker = subprocess.run(
-        [sys.executable, "-I", "-u", str(Path(__file__).with_name("worker.py"))],
-        input="\n".join(commands) + "\n", text=True, capture_output=True, timeout=120, check=True,
-    )
-    results = [json.loads(line) for line in worker.stdout.splitlines()]
-    assert len(results) == len(examples)
-    assert all(item["ok"] and not item["explicit"] for item in results)
-    assert any("music" in line["text"].lower() for line in results[0]["text"])
-    print("Image, OCR, video and audio worker checks passed.")
+    # Include a video with sound so both passes of the Node bridge run.
+    with av.open(str(directory / "clip.mkv"), "w") as output:
+        frames = output.add_stream("mpeg4", rate=8)
+        frames.cctx.width, frames.cctx.height = 640, 384
+        sound = output.add_stream("pcm_s16le", rate=16000)
+        sound.cctx.layout = "mono"
+        for _ in range(8):
+            for packet in frames.encode(av.VideoFrame.from_ndarray(image, format="bgr24")):
+                output.mux(packet)
+            silence = av.AudioFrame.from_ndarray(np.zeros((1, 2000), dtype=np.int16), format="s16", layout="mono")
+            silence.sample_rate = 16000
+            for packet in sound.encode(silence):
+                output.mux(packet)
+        for stream in (frames, sound):
+            for packet in stream.encode():
+                output.mux(packet)
+    subprocess.run(["node", str(Path(__file__).with_name("check.js")), str(directory)], check=True, timeout=180)
