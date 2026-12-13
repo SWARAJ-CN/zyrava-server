@@ -5,3 +5,7 @@ node_modules
 .env.render-admin
 .gmail-oauth-client.json
 .env.gmail-render*
+
+.moderation-venv/
+.moderation-cache/
+__pycache__/

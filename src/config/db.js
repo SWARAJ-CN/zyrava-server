@@ -7,6 +7,7 @@ import { PaymentSettings } from "../models/PaymentSettings.js";
 import { CustomizationPurchase } from "../models/CustomizationPurchase.js";
 import { Customization } from "../models/Customization.js";
 import { User } from "../models/User.js";
+import { AdminSession } from "../models/AdminSession.js";
 import { Session } from "../models/Session.js";
 import { LikedSong } from "../models/LikedSong.js";
 import { Playlist } from "../models/Playlist.js";
@@ -15,6 +16,7 @@ import { KnownSong } from "../models/knownSong.js";
 import { ChatRequest } from "../models/ChatRequest.js";
 import { Conversation } from "../models/Conversation.js";
 import { MediaUpload } from "../models/MediaUpload.js";
+import { ChatReport } from "../models/ChatReport.js";
 import { Message } from "../models/Message.js";
 import { AppError } from "../utils/http.js";
 
@@ -57,6 +59,7 @@ export async function connectDb() {
       CustomizationPurchase.init(),
       PaymentSettings.init(),
       Session.init(),
+      AdminSession.init(),
       LikedSong.init(),
       Playlist.init(),
       HistoryEvent.init(),
@@ -64,6 +67,7 @@ export async function connectDb() {
       ChatRequest.init(),
       Conversation.init(),
       Message.init(),
+      ChatReport.init(),
       MediaUpload.init(),
     ]);
   }

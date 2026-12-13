@@ -9,8 +9,8 @@ export const emailField = z
   .string()
   .trim()
   .toLowerCase()
-  .email("Enter a valid email address.")
-  .max(254, "Email is too long.");
+  .max(254, "Email is too long.")
+  .email("Enter a valid email address.");
 
 const phoneField = z
   .string()
@@ -26,6 +26,9 @@ const passwordField = z
   .string()
   .min(8, "Use at least 8 characters.")
   .max(72, "Use at most 72 characters.")
+  .refine((value) => Buffer.byteLength(value, "utf8") <= 72, {
+    message: "Choose a shorter password. Some characters take more space.",
+  })
   .regex(/[A-Za-z]/, "Include at least one letter.")
   .regex(/\d/, "Include at least one number.");
 
@@ -55,11 +58,8 @@ export const loginSchema = z
   .object({
     body: z
       .object({
-        identifier: z
-          .string()
-          .trim()
-          .min(3, "Enter your email or phone number.")
-          .max(254, "That is too long."),
+        identifier: z.union([emailField, phoneField]),
+        // Keep old passwords usable. The byte limit applies when creating a hash.
         password: z
           .string()
           .min(1, "Enter your password.")
@@ -71,6 +71,15 @@ export const loginSchema = z
     params: z.object({}).strict(),
   })
   .strict();
+
+export const adminLoginSchema = z.object({
+  body: z.object({
+    email: emailField,
+    password: z.string().min(1).max(1024),
+  }).strict(),
+  query: z.object({}).strict(),
+  params: z.object({}).strict(),
+}).strict();
 
 export const socialLoginSchema = z.object({
   body: z.object({

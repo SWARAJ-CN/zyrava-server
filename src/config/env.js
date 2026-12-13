@@ -3,7 +3,7 @@ import "dotenv/config";
 function required(name) {
   const value = process.env[name];
   if (!value || !value.trim()) {
-    throw new Error(`Missing required environment variable: ${name}`);
+    throw new Error("Required settings are missing. Check the deployment configuration.");
   }
   return value.trim();
 }
@@ -13,7 +13,7 @@ const accessSecret = required("JWT_ACCESS_SECRET");
 const refreshSecret = required("JWT_REFRESH_SECRET");
 
 if (isProd && (accessSecret.length < 32 || refreshSecret.length < 32)) {
-  throw new Error("JWT secrets must each be at least 32 characters in production.");
+  throw new Error("The sign-in settings do not meet production security requirements.");
 }
 
 export const env = {

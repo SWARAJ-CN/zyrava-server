@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { moderateText } from "../moderation/policy.js";
+import { scanAttachment } from "../moderation/media.js";
 import { v2 as cloudinary } from "cloudinary";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
@@ -68,19 +70,30 @@ export async function ownedUpload(owner, id) {
 export async function finishUpload(owner, id) {
   configured();
   const upload = await ownedUpload(owner, id);
-  if (upload.attachment) return upload.attachment;
+  if (upload.attachment && (upload.purpose !== "chat" || upload.chatApproved)) return upload.attachment;
   let resource;
   try { resource = await cloudinary.api.resource(upload.publicId, { ...mediaOptions(upload), timeout: 15000 }); }
   catch { throw new AppError(422, "The upload has not finished. Please try again."); }
   verifyMediaResource(upload, resource);
-  upload.attachment = attachmentView(upload, resource);
-  await upload.save();
-  return upload.attachment;
+  const attachment = attachmentView(upload, resource);
+  if (upload.purpose === "chat") {
+    const context = { sender: owner, conversation: upload.conversation };
+    // The client never chooses the scan URL or supplies the approval flag.
+    await moderateText(upload.name, { ...context, source: "filename" });
+    await scanAttachment(attachment, { ...context, source: upload.kind });
+  }
+  const saved = await MediaUpload.findOneAndUpdate(
+    { _id: id, owner, usedBy: null, expiresAt: mongoose.trusted({ $gt: new Date() }) },
+    { $set: { attachment, chatApproved: upload.purpose === "chat" } }, { new: true }
+  );
+  if (!saved) throw new AppError(409, "This upload is no longer pending.");
+  return saved.attachment;
 }
 
 export async function claimUpload(owner, id, purpose, usedBy, conversation) {
   const upload = await MediaUpload.findOneAndUpdate({ _id: id, owner, purpose, usedBy: null,
     ...(conversation ? { conversation } : {}),
+    ...(purpose === "chat" ? { chatApproved: true } : {}),
     attachment: mongoose.trusted({ $ne: null }), expiresAt: mongoose.trusted({ $gt: new Date() }),
   }, { $set: { usedBy: `${purpose}:${usedBy}` } }, { new: true });
   if (!upload) throw new AppError(422, "This attachment is unavailable. Please upload it again.");

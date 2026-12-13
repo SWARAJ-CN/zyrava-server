@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import rateLimit from "express-rate-limit";
 
 const message = (error) => ({ error });
@@ -23,6 +24,23 @@ export const authLimiter = rateLimit({
   skipSuccessfulRequests: true,
   message: message("Too many sign-in attempts. Try again in a few minutes."),
 });
+
+// Apply after validation. Keep raw account identifiers out of the limiter
+// and give the admin and listener routes independent counters.
+export function signInLimiter(field) {
+  const secret = randomBytes(32);
+  return rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 10,
+    standardHeaders: false, // Preserve the IP limiter's headers.
+    legacyHeaders: false,
+    keyGenerator: (req) => createHmac("sha256", secret).update(req.valid.body[field]).digest("hex"),
+    skipSuccessfulRequests: true,
+    // Only failed credentials consume the budget, never service errors.
+    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    message: message("Too many sign-in attempts. Please wait five minutes and try again."),
+  });
+}
 
 export const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

@@ -31,7 +31,7 @@ export async function requireAuth(req, res, next) {
 export async function validateAccessSession(token) {
   const payload = verifyAccessToken(token);
   // An older access token is renewed using its existing refresh cookie.
-  if (!mongoose.isObjectIdOrHexString(payload.sid)) throw new AppError(401, "Session expired");
+  if (payload.typ !== "access" || !mongoose.isObjectIdOrHexString(payload.sub) || !mongoose.isObjectIdOrHexString(payload.sid)) throw new AppError(401, "Session expired");
   const [user, active] = await Promise.all([
     User.findById(payload.sub).select("authVersion").lean(),
     Session.exists({ _id: payload.sid, user: payload.sub, expiresAt: mongoose.trusted({ $gt: new Date() }) }),

@@ -8,6 +8,7 @@ const schema = new mongoose.Schema({
   publicId: { type: String, required: true, unique: true },
   name: { type: String, maxlength: 120 },
   attachment: { type: mongoose.Schema.Types.Mixed, default: null },
+  chatApproved: { type: Boolean, default: false },
   usedBy: { type: String, default: null },
   expiresAt: { type: Date, required: true, index: true },
 }, { timestamps: true });

@@ -2,10 +2,17 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { adminEnv, requireAdminConfigured } from "../env.js";
+import { AdminSession } from "../../models/AdminSession.js";
 import { AppError } from "../../utils/http.js";
 
 const ISSUER = "zyrava-admin";
 const AUDIENCE = "zyrava-admin-web";
+
+// Password rotation invalidates outstanding sessions, including across replicas.
+function signingKey() {
+  return crypto.createHmac("sha256", adminEnv.jwtSecret)
+    .update("zyrava-admin-session-v1\0").update(adminEnv.password).digest();
+}
 
 function safeEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left)).digest();
@@ -30,17 +37,21 @@ export async function login({ email, password }) {
     throw new AppError(401, "Invalid administrator credentials.");
   }
 
-  const expiresAt = new Date(Date.now() + adminEnv.sessionHours * 60 * 60 * 1000);
+  const id = crypto.randomUUID();
+  const expirySeconds = Math.floor(Date.now() / 1000 + adminEnv.sessionHours * 3600);
+  const expiresAt = new Date(expirySeconds * 1000);
   const token = jwt.sign(
-    { sub: "admin", email: adminEnv.email, typ: "admin-access" },
-    adminEnv.jwtSecret,
+    { sub: "admin", email: adminEnv.email, typ: "admin-access", exp: expirySeconds },
+    signingKey(),
     {
-      expiresIn: `${adminEnv.sessionHours}h`,
+      jwtid: id,
+      algorithm: "HS256",
       issuer: ISSUER,
       audience: AUDIENCE,
     }
   );
 
+  await AdminSession.create({ _id: id, expiresAt });
   return {
     token,
     expiresAt,
@@ -49,6 +60,24 @@ export async function login({ email, password }) {
   };
 }
 
-export function verifyToken(token) {
-  return jwt.verify(token, adminEnv.jwtSecret, { issuer: ISSUER, audience: AUDIENCE });
+export async function getSession(token) {
+  let payload;
+  try {
+    payload = jwt.verify(token, signingKey(), {
+      algorithms: ["HS256"], issuer: ISSUER, audience: AUDIENCE, subject: "admin",
+    });
+  } catch {
+    return null;
+  }
+  if (payload.typ !== "admin-access" || payload.email !== adminEnv.email ||
+      typeof payload.jti !== "string" || !Number.isSafeInteger(payload.exp)) return null;
+
+  // MongoDB's expiry cleanup is asynchronous. Enforce the deadline on every read.
+  const row = await AdminSession.findById(payload.jti).lean();
+  if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+  return { id: payload.jti, email: payload.email, expiresAt: row.expiresAt };
+}
+
+export async function logout(sessionId) {
+  await AdminSession.deleteOne({ _id: sessionId });
 }

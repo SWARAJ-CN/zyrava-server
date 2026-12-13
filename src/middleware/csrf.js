@@ -6,9 +6,12 @@ import { CSRF_COOKIE, setCsrfCookie } from "../utils/cookies.js";
  * echoed in `X-CSRF-Token` on every state-changing request. Cross-site pages
  * can send the cookie but cannot read it, so they cannot produce the header.
  */
+const validToken = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+const sessionError = "We couldn’t confirm your session. Reload the page and try again.";
+
 export function ensureCsrf(req, res) {
   const existing = req.cookies?.[CSRF_COOKIE];
-  if (typeof existing === "string" && existing.length >= 32) return existing;
+  if (validToken(existing)) return existing;
   const token = crypto.randomBytes(32).toString("base64url");
   setCsrfCookie(res, token);
   return token;
@@ -25,8 +28,8 @@ export function verifyCsrf(req, res, next) {
   const cookie = req.cookies?.[CSRF_COOKIE];
   const header = req.get("x-csrf-token");
 
-  if (typeof cookie !== "string" || typeof header !== "string" || cookie.length !== header.length) {
-    return res.status(403).json({ error: "Invalid or missing CSRF token." });
+  if (!validToken(cookie) || !validToken(header)) {
+    return res.status(403).json({ error: sessionError });
   }
 
   const cookieBuffer = Buffer.from(cookie);
@@ -35,7 +38,7 @@ export function verifyCsrf(req, res, next) {
     cookieBuffer.length !== headerBuffer.length ||
     !crypto.timingSafeEqual(cookieBuffer, headerBuffer)
   ) {
-    return res.status(403).json({ error: "Invalid or missing CSRF token." });
+    return res.status(403).json({ error: sessionError });
   }
 
   return next();

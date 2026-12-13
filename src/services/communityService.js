@@ -1,3 +1,4 @@
+import { moderateText } from "../moderation/policy.js";
 import mongoose from "mongoose";
 import { claimUpload } from "./mediaService.js";
 import { MediaUpload } from "../models/MediaUpload.js";
@@ -412,7 +413,7 @@ export async function listMessages(viewerId, conversationId, before) {
 }
 
 export async function sendMessage(viewerId, conversationId, text, clientId = "", attachmentId = null, replyTo = null, viewOnce = false) {
-  const clean = String(text ?? "").trim();
+  const clean = typeof text === "string" && text.trim() ? text : "";
   if (!clean && !attachmentId) throw new AppError(422, "Write a message first.");
   if (clean.length > MAX_MESSAGE) {
     throw new AppError(422, `Messages are up to ${MAX_MESSAGE} characters.`);
@@ -423,6 +424,7 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
 
   assertChatWritable(conversation);
 
+  await moderateText(clean, { sender: viewerId, conversation: conversationId, source: "message" });
   const clientRef = String(clientId ?? "").slice(0, 64);
 
   /*

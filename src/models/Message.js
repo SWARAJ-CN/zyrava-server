@@ -25,7 +25,7 @@ const messageSchema = new mongoose.Schema(
     viewSessionHash: { type: String, select: false },
     viewSessionExpires: Date,
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
-    text: { type: String, default: "", trim: true, maxlength: 2000 },
+    text: { type: String, default: "", maxlength: 2000 },
     /** The sender's optimistic id, echoed back so the client can de-duplicate. */
     clientId: { type: String, maxlength: 64 },
     readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

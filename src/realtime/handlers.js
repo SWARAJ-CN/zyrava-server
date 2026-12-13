@@ -12,8 +12,6 @@ import { emitToUsers } from "./rooms.js";
 /** One keystroke report per second and a half is plenty to light a dot. */
 const TYPING_MIN_MS = 1_500;
 
-const asId = (value) => String(value ?? "");
-
 /** ObjectId-shaped only, so a stray payload never reaches a Mongo query. */
 const HEX24 = /^[a-f\d]{24}$/i;
 
@@ -23,8 +21,11 @@ export function registerRealtimeHandlers(socket) {
   let lastStopAt = 0;
 
   async function typing(payload, isTyping) {
-    const conversationId = asId(payload?.conversationId);
-    if (!HEX24.test(conversationId)) return;
+    // Typing accepts a thread id only. Message content enters via the
+    // moderated REST service, never through a client-originated socket event.
+    const conversationId = payload?.conversationId;
+    if (typeof conversationId !== "string" || !HEX24.test(conversationId) ||
+        Object.keys(payload).length !== 1) return;
 
     const now = Date.now();
     if (isTyping) {

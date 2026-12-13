@@ -1,3 +1,4 @@
+import { completeChatCheck } from "../moderation/jobs.js";
 import { Router } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
@@ -39,7 +40,13 @@ mediaRoutes.post("/complete", validate(reference), asyncHandler(async(req,res) =
     await authorizeConversation(req.userId, row.conversation);
   }
   if (row.usedBy) throw new AppError(409, "This upload has already been used.");
-  res.json({ attachment: await media.finishUpload(req.userId, row._id) });
+  const owner = req.userId;
+  const finish = () => media.finishUpload(owner, row._id);
+  const attachment = row.purpose === "chat"
+    ? await completeChatCheck(String(row._id), finish)
+    : await finish();
+  if (!attachment) return res.status(202).json({ scanning: true });
+  res.json({ attachment });
 }));
 mediaRoutes.post("/discard", validate(reference), asyncHandler(async(req,res) => {
   await media.discardUpload(req.userId, req.valid.body.uploadId); res.json({ ok: true });

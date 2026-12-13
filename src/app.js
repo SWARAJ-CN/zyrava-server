@@ -19,6 +19,11 @@ export const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
 
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  next();
+});
+
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },

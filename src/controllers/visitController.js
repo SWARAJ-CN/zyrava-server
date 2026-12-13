@@ -10,7 +10,7 @@ export const capture = asyncHandler(async (req, res) => {
   const { clientId, path, referrer } = req.valid.body;
   res.status(204).end();
 
-  visitService.recordVisit(req, { clientId, path, referrer }).catch((error) => {
-    console.error("[zyrava] visit not recorded:", error?.message ?? error);
+  visitService.recordVisit(req, { clientId, path, referrer }).catch(() => {
+    console.error("[zyrava] visit not recorded");
   });
 });

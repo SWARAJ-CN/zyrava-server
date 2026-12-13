@@ -1,0 +1,35 @@
+"""Offline smoke check using generated examples, without reading any chat data."""
+import json
+import subprocess
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+with tempfile.TemporaryDirectory() as folder:
+    directory = Path(folder)
+    image = np.full((384, 640, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "Music is life", (22, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 3)
+    assert cv2.imwrite(str(directory / "music.png"), image)
+    video = cv2.VideoWriter(str(directory / "music.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 8, (640, 384))
+    for _ in range(16):
+        video.write(image)
+    video.release()
+    with wave.open(str(directory / "silence.wav"), "wb") as audio:
+        audio.setparams((1, 2, 16000, 32000, "NONE", "uncompressed"))
+        audio.writeframes(bytes(64000))
+    examples = [("music.png", "image"), ("music.mp4", "video"), ("silence.wav", "audio")]
+    commands = [json.dumps({"file": str(directory / name), "kind": kind}) for name, kind in examples]
+    worker = subprocess.run(
+        [sys.executable, "-I", "-u", str(Path(__file__).with_name("worker.py"))],
+        input="\n".join(commands) + "\n", text=True, capture_output=True, timeout=120, check=True,
+    )
+    results = [json.loads(line) for line in worker.stdout.splitlines()]
+    assert len(results) == len(examples)
+    assert all(item["ok"] and not item["explicit"] for item in results)
+    assert any("music" in line["text"].lower() for line in results[0]["text"])
+    print("Image, OCR, video and audio worker checks passed.")

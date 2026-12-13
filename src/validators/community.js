@@ -66,11 +66,7 @@ export const sendMessageSchema = bodyOnly(
   z
     .object({
       conversationId: idSchema,
-      text: z
-        .string()
-        .trim()
-
-        .max(MAX_MESSAGE, `Messages are up to ${MAX_MESSAGE} characters.`),
+      text: z.string().max(MAX_MESSAGE, `Messages are up to ${MAX_MESSAGE} characters.`),
       /** The sender's optimistic id, echoed back so the tab can de-duplicate. */
       viewOnce: z.boolean().optional(),
       attachmentId: idSchema.optional(),
@@ -78,7 +74,7 @@ export const sendMessageSchema = bodyOnly(
       clientId: z.string().trim().max(64).optional().default(""),
     })
     .strict().refine(value => !value.viewOnce || !!value.attachmentId, "Choose media to send once.")
-    .refine(value => value.text.length > 0 || !!value.attachmentId, "Write a message or attach a file.")
+    .refine(value => value.text.trim().length > 0 || !!value.attachmentId, "Write a message or attach a file.")
 );
 
 export const markReadSchema = bodyOnly(
@@ -88,7 +84,7 @@ export const markReadSchema = bodyOnly(
 export const openMediaSchema = bodyOnly(z.object({ conversationId: idSchema, messageId: idSchema }).strict());
 export const conversationActionSchema = bodyOnly(z.object({ conversationId: idSchema }).strict());
 export const blockSchema = bodyOnly(z.object({ conversationId: idSchema, blocked: z.boolean() }).strict());
-export const editMessageSchema = bodyOnly(z.object({ conversationId: idSchema, messageId: idSchema, text: z.string().trim().min(1).max(MAX_MESSAGE) }).strict());
+export const editMessageSchema = bodyOnly(z.object({ conversationId: idSchema, messageId: idSchema, text: z.string().max(MAX_MESSAGE).refine(text => !!text.trim()) }).strict());
 export const deleteMessageSchema = bodyOnly(z.object({ conversationId: idSchema, messageId: idSchema, scope: z.enum(["me", "everyone"]) }).strict());
 export const REACTIONS = ["❤️", "😂", "😮", "👍"];
 export const reactMessageSchema = bodyOnly(z.object({ conversationId: idSchema, messageId: idSchema, emoji: z.enum(REACTIONS).nullable() }).strict());

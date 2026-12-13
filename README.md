@@ -83,7 +83,7 @@ this API except for auth.
 
 **Render**
 - root directory: `backend`
-- build: `npm install`
+- build: `npm ci && npm run moderation:setup`
 - start: `npm start`
 - env: `NODE_ENV=production`, `MONGO_URI`, both JWT secrets (32+ chars),
   `CLIENT_ORIGINS=https://your-app.vercel.app`
@@ -279,3 +279,15 @@ The server sends encrypted notifications for chat activity and listening reminde
 ### Sign-in IP behind Vercel and Render
 
 Set the same server-only `SIGNIN_IP_SECRET` in the Vercel music app and the Render API, then redeploy both. Generate a value with `openssl rand -hex 32`. The app signs the visitor IP supplied by Vercel on login, registration and session refresh. The API verifies it before recording the session. Other deployments continue to use Express's configured client IP. Existing private-IP records have no geographic estimate. The admin uses the bundled GeoIP database and loads the OpenStreetMap preview only when coordinates are available.
+
+## Chat safety
+
+Deploy the API with Python 3.12 and pip or with uv. Run `npm ci && npm run moderation:setup` in the backend at build time, then `npm start`. Run `npm run moderation:check` for an offline smoke check with generated media. Keep the virtual environment and model cache available to the running service. Neither is committed. The worker uses a CPU, temporary disk for one attachment at a time, and no paid inference API. Provision memory for the Node app and the resident Python models. A small hosting instance may need more memory.
+
+- The [HaGeZi medium threat list](https://github.com/hagezi/dns-blocklists#tif) refreshes in the background every six hours. The app compares domain names and subdomains locally. It never visits a submitted link, expands redirects or sends the URL for analysis. A match is a risk signal. An unlisted URL has no safety guarantee. After 36 hours without an update, messages containing links wait for a user retry.
+- The server checks submitted text, captions, filenames and edits. It does not receive drafts for moderation. Keyword and code-pattern rules are limited, especially across languages. Messages remain plain text.
+- The profanity filter checks all 60 language lists locally for every message, including mixed-language chat. It also checks text extracted from uploads. Coverage varies by language, dialect and transcription quality. The filter can miss slang or flag words with innocent meanings. To adjust it, edit `src/moderation/profanity-terms.js` and add both blocked and allowed examples to `tests/profanity.test.js`. Use hyphens between words of a phrase. Run `node --test tests/profanity.test.js tests/chat-moderation.test.js tests/chat-language-paths.test.js`. In the adjacent `zyrava` web checkout, run `node scripts/sync-chat-moderation.mjs` and `node --test tests/chat-moderation.test.mjs`. Ship the generated preview files with the web app. The API checks each submission independently, including retries. Deploy the API first. Socket.IO accepts only typing indicators from clients. See `docs/chat-moderation.md` in the web checkout for coverage and maintenance.
+- For chat uploads, including view-once media, the worker reads the authenticated delivery file. [NudeNet](https://pypi.org/project/nudenet/) checks images and sampled frames. RapidOCR and OpenCV read text and QR codes. [Whisper tiny](https://huggingface.co/Systran/faster-whisper-tiny) transcribes speech locally. Check model and dependency licenses before deployment. No transcripts are saved. Long scans poll the same completion route. Incomplete or unavailable checks prevent delivery and return a retry prompt.
+- Video frames are sampled about once a second and visible text every three seconds. Brief content, quiet speech and unfamiliar languages can be missed. Automatic detections can be wrong. The admin queue is for human review and does not suspend accounts.
+- Only the sender reference, conversation reference, category, signal, source, review status and timestamps go into reports. The admin view resolves the current sender name and email. The 30-day expiry uses a MongoDB TTL index. If automatic index management is disabled, create the indexes defined in `src/models/ChatReport.js` during deployment.
+- The completion queue and feed cache are process-local. For multiple API instances use sticky routing for upload completion or a shared queue. Size the temporary disk for the allowed upload limit. The service must reach the protected media CDN and the fixed threat feed.

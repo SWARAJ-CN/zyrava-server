@@ -1,3 +1,5 @@
+import { stopScanner } from "./moderation/media.js";
+import { startReputationUpdates } from "./moderation/reputation.js";
 import { startPushWorker } from "./services/pushService.js";
 import { createServer } from "node:http";
 import { app } from "./app.js";
@@ -12,6 +14,7 @@ async function start() {
 
   // One HTTP server for both halves of the app: the REST API and, riding on
   // the same port, the Socket.IO endpoint the community live-updates.
+  const stopReputationUpdates = startReputationUpdates();
   const stopPushWorker = startPushWorker();
   const server = createServer(app);
   const io = attachRealtime(server);
@@ -27,16 +30,15 @@ async function start() {
   const mediaTimer = setInterval(() => void cleanMedia(), 60 * 60 * 1000);
   mediaTimer.unref();
 
-  server.listen(env.port, () => {
-    console.log(`[zyrava] API listening on :${env.port} (${env.isProd ? "production" : "development"})`);
-  });
+  server.listen(env.port);
 
   // Keep idle keep-alive sockets shorter than the platform's proxy timeout.
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 
-  const shutdown = async (signal) => {
-    console.log(`[zyrava] ${signal} received — draining`);
+  const shutdown = async () => {
+    stopReputationUpdates();
+    stopScanner();
     stopPushWorker();
     clearInterval(mediaTimer);
     server.close(async () => {
@@ -49,18 +51,18 @@ async function start() {
     setTimeout(() => process.exit(1), 20_000).unref();
   };
 
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("unhandledRejection", (reason) => {
-    console.error("[zyrava] unhandled rejection:", reason);
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
+  process.on("unhandledRejection", () => {
+    console.error("[zyrava] unhandled rejection");
   });
-  process.on("uncaughtException", (error) => {
-    console.error("[zyrava] uncaught exception:", error);
-    void shutdown("uncaughtException");
+  process.on("uncaughtException", () => {
+    console.error("[zyrava] uncaught exception");
+    void shutdown();
   });
 }
 
-start().catch((error) => {
-  console.error("[zyrava] failed to start:", error);
+start().catch(() => {
+  console.error("[zyrava] failed to start");
   process.exit(1);
 });

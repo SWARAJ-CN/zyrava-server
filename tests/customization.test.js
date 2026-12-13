@@ -12,6 +12,7 @@ import {
   saveCustomizationSchema,
 } from "../src/validators/customization.js";
 import { customizationRoutes } from "../src/routes/customizationRoutes.js";
+import { ensureCsrf } from "../src/middleware/csrf.js";
 import { signAccessToken } from "../src/utils/tokens.js";
 
 const a = "000000000000000000000001",
@@ -178,7 +179,7 @@ test("HTTP routes enforce bearer authentication, CSRF, strict validation, and pr
     ).status,
     403,
   );
-  const csrf = "c".repeat(40);
+  const csrf = ensureCsrf({}, { cookie() {} });
   headers.Cookie = `zyrava_csrf=${csrf}`;
   headers["X-CSRF-Token"] = csrf;
   assert.equal(

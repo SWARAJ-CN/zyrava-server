@@ -1,3 +1,4 @@
+import { moderateText } from "../moderation/policy.js";
 import mongoose from "mongoose";
 import { Message } from "../models/Message.js";
 import { Conversation } from "../models/Conversation.js";
@@ -25,8 +26,9 @@ async function result(viewerId, conversation, message) {
 export async function editMessage(viewerId, { conversationId, messageId, text }) {
   const { conversation, message } = await load(viewerId, conversationId, messageId, true);
   if (String(message.from) !== String(viewerId)) throw new AppError(403, "You can only edit your own messages.");
-  const clean = String(text).trim();
+  const clean = typeof text === "string" && text.trim() ? text : "";
   if (!clean || clean.length > 2000) throw new AppError(422, "Enter a message of up to 2000 characters.");
+  await moderateText(clean, { sender: viewerId, conversation: conversationId, source: "edit" });
   // Check in the database write too, so crossing the deadline while editing cannot bypass it.
   const updated = await Message.findOneAndUpdate({ _id: messageId, from: viewerId, conversation: conversationId, deletedAt: null,
     ...visible(viewerId), createdAt: mongoose.trusted({ $gt: new Date(Date.now() - EDIT_WINDOW_MS) }),

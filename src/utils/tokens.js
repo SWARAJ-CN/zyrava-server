@@ -15,6 +15,7 @@ export function signAccessToken(user, sessionId) {
 
 export function verifyAccessToken(token) {
   return jwt.verify(token, env.accessSecret, {
+    algorithms: ["HS256"],
     issuer: ISSUER,
     audience: AUDIENCE,
   });

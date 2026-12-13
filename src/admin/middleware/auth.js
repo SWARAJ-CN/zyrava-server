@@ -1,27 +1,34 @@
-import { verifyToken } from "../services/authService.js";
-import { adminEnv } from "../env.js";
+import { getSession } from "../services/authService.js";
+import { requireAdminConfigured } from "../env.js";
+
+export const adminCookie = "zyrava_admin_session";
+export const adminCookieOptions = {
+  path: "/api/admin",
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "strict",
+};
+
+// Only the same-origin UI opts in to cookies. Keep this custom header out of
+// the cross-origin header allowlist. Other API clients use explicit bearer auth.
+export function usesAdminCookie(req) {
+  const site = req.get("sec-fetch-site");
+  return req.get("x-zyrava-admin") === "web" && (!site || site === "same-origin");
+}
 
 export function requireAdmin(req, res, next) {
-  if (!adminEnv.configured) {
-    return res.status(503).json({
-      error:
-        "Admin access is not configured. Set ADMIN_EMAIL, ADMIN_PASSWORD and ADMIN_JWT_SECRET on zyrava-server.",
-    });
-  }
+  requireAdminConfigured();
+  const token = usesAdminCookie(req)
+    ? req.cookies?.[adminCookie]
+    : /^Bearer ([^\s]+)$/.exec(req.get("authorization") ?? "")?.[1];
 
-  const header = req.get("authorization") ?? "";
-  const [scheme, token] = header.split(" ");
-
-  if (scheme !== "Bearer" || !token) {
-    return res.status(401).json({ error: "Administrator sign-in required." });
-  }
-
-  try {
-    const payload = verifyToken(token);
-    if (payload.typ !== "admin-access") throw new Error("Wrong token type");
-    req.admin = { email: payload.email };
+  if (!token) return res.status(401).json({ error: "Administrator sign-in required." });
+  return getSession(token).then(session => {
+    if (!session) {
+      return res.status(401).json({ error: "Your admin session has expired. Sign in again." });
+    }
+    req.admin = { email: session.email };
+    req.adminSession = session;
     return next();
-  } catch {
-    return res.status(401).json({ error: "Your admin session has expired. Sign in again." });
-  }
+  }, next);
 }

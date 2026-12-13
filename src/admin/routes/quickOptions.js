@@ -20,7 +20,7 @@ for (const [path, model] of [["/prompt", FeedbackPrompt], ["/share", SharePrompt
   quickOptions.post(path, toggle, asyncHandler(async (req, res) => {
     const { enabled } = req.valid.body;
     // Retried enables preserve the current round.
-    await model.updateOne({ _id: "home" }, [{ $set: { enabled, round: enabled ? { $cond: ["$enabled", "$round", randomUUID()] } : "$round" } }], { upsert: true });
+    await model.updateOne({ _id: "home" }, [{ $set: { enabled, round: enabled ? { $cond: ["$enabled", "$round", randomUUID()] } : "$round" } }], { upsert: true, updatePipeline: true });
     res.sendStatus(204);
   }));
 }

@@ -33,7 +33,7 @@ export function requireAdminConfigured() {
   if (!adminEnv.configured) {
     throw new AppError(
       503,
-      "Admin access is not configured. Set ADMIN_EMAIL, ADMIN_PASSWORD and ADMIN_JWT_SECRET on zyrava-server."
+      "Admin sign-in is temporarily unavailable. Please try again later."
     );
   }
 }
