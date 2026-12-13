@@ -7,7 +7,9 @@
   "main": "src/server.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
+    "predev": "node moderation/postinstall.js --if-missing",
     "dev": "node --watch src/server.js",
+    "prestart": "node moderation/postinstall.js --if-missing",
     "start": "node src/server.js",
     "check": "node --check src/server.js",
     "postinstall": "node moderation/postinstall.js",

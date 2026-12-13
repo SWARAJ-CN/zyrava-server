@@ -282,7 +282,13 @@ Set the same server-only `SIGNIN_IP_SECRET` in the Vercel music app and the Rend
 
 ## Chat safety
 
-On Render, use `npm ci` with install scripts enabled and `npm start`. The postinstall hook uses the built-in Render flag to install the scanner and run an offline smoke check before startup. No new environment keys are required. Other hosts should run `npm ci && npm run moderation:setup && npm run moderation:check` at build time, then `npm start`. The installer uses Python 3.12 or uv, and can bootstrap uv from Python 3 and pip on Linux. Keep the virtual environment and model cache available to the running service. Neither is committed. The worker uses a CPU, temporary disk for one attachment at a time, and no paid inference API. Provision memory for the Node app and one Python inference pass. A small hosting instance may need more memory. The smoke check exercises the Node-to-Python handoff with generated fixtures, including a video with audio.
+For Render, use the backend repository root, `npm ci` with install scripts enabled, and `npm start`. Include `.python-version` in the deployment. It selects the latest Python 3.12 patch. Render's built-in `RENDER` flag triggers installation and an offline test of Node, Python, OCR, images, audio, and video. To see the test output in the build log, use `npm ci --foreground-scripts`. No new environment variables are required.
+
+The installer prefers Python 3.12. If the host has a different Python version, it uses Python 3 and pip to install a private copy of uv on Render. This avoids the platform's uv wrapper, which can exist even when the underlying tool is missing. Keep `.moderation-venv/` and `.moderation-cache/` with the deployed app. They are generated during the build and should stay out of Git.
+
+For a fresh local checkout, `npm run dev` and `npm start` prepare the managed scanner if it is missing. The first setup needs network access for the packages and speech model. Later starts verify the cached files offline. You can also run `npm run moderation:setup` and `npm run moderation:check` explicitly. On other hosts, run those commands after `npm ci` during the build.
+
+The worker uses CPU and temporary disk for one attachment at a time. Provision memory for the Node app and one Python inference pass. A small hosting instance may need more memory.
 
 - The [HaGeZi medium threat list](https://github.com/hagezi/dns-blocklists#tif) refreshes in the background every six hours. The app compares domain names and subdomains locally. It never visits a submitted link, expands redirects or sends the URL for analysis. A match is a risk signal. An unlisted URL has no safety guarantee. After 36 hours without an update, messages containing links wait for a user retry.
 - The server checks submitted text, captions, filenames and edits. It does not receive drafts for moderation. Keyword and code-pattern rules are limited, especially across languages. Messages remain plain text.
