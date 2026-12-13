@@ -15,6 +15,12 @@ with tempfile.TemporaryDirectory() as folder:
     image = np.full((384, 640, 3), 255, dtype=np.uint8)
     cv2.putText(image, "Music is life", (22, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 3)
     assert cv2.imwrite(str(directory / "music.png"), image)
+    # Chat downloads arrive without a file extension. Exercise a tall JPEG
+    # in that exact form, in addition to the PNG text fixture.
+    portrait = np.full((1600, 900, 3), (112, 88, 70), dtype=np.uint8)
+    ok, jpeg = cv2.imencode(".jpg", portrait)
+    assert ok
+    (directory / "media").write_bytes(jpeg.tobytes())
     video = cv2.VideoWriter(str(directory / "music.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 8, (640, 384))
     for _ in range(16):
         video.write(image)
@@ -22,7 +28,7 @@ with tempfile.TemporaryDirectory() as folder:
     with wave.open(str(directory / "silence.wav"), "wb") as audio:
         audio.setparams((1, 2, 16000, 32000, "NONE", "uncompressed"))
         audio.writeframes(bytes(64000))
-    examples = [("music.png", "image"), ("music.mp4", "video"), ("silence.wav", "audio")]
+    examples = [("music.png", "image"), ("media", "image"), ("music.mp4", "video"), ("silence.wav", "audio")]
     commands = [json.dumps({"file": str(directory / name), "kind": kind}) for name, kind in examples]
     worker = subprocess.run(
         [sys.executable, "-I", "-u", str(Path(__file__).with_name("worker.py"))],

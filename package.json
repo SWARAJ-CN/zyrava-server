@@ -10,6 +10,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "check": "node --check src/server.js",
+    "postinstall": "node moderation/postinstall.js",
     "moderation:check": ".moderation-venv/bin/python -I moderation/check.py",
     "moderation:setup": "sh moderation/install.sh",
     "media:cleanup": "node scripts/cleanup-media.js"

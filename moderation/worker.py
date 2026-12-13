@@ -28,7 +28,9 @@ def inspect_frame(image, full, record):
     if full:
         if ocr is None:
             from rapidocr_onnxruntime import RapidOCR
-            ocr = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+            # The default detector enlarges the shortest side to 736px.
+            # For tall phone photos that can allocate several large tensors.
+            ocr = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1, det_limit_type="max")
             qr = cv2.QRCodeDetector()
         lines, _ = ocr(image)
         if lines:

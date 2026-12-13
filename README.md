@@ -82,8 +82,8 @@ this API except for auth.
 ## Deploy
 
 **Render**
-- root directory: `backend`
-- build: `npm ci && npm run moderation:setup`
+- Use the API repository root containing `package.json` and `moderation/`.
+- build: `npm ci` (Render runs the scanner setup and verification during postinstall)
 - start: `npm start`
 - env: `NODE_ENV=production`, `MONGO_URI`, both JWT secrets (32+ chars),
   `CLIENT_ORIGINS=https://your-app.vercel.app`
@@ -282,7 +282,7 @@ Set the same server-only `SIGNIN_IP_SECRET` in the Vercel music app and the Rend
 
 ## Chat safety
 
-Deploy the API with Python 3.12 and pip or with uv. Run `npm ci && npm run moderation:setup` in the backend at build time, then `npm start`. Run `npm run moderation:check` for an offline smoke check with generated media. Keep the virtual environment and model cache available to the running service. Neither is committed. The worker uses a CPU, temporary disk for one attachment at a time, and no paid inference API. Provision memory for the Node app and the resident Python models. A small hosting instance may need more memory.
+On Render, use `npm ci` with install scripts enabled and `npm start`. The postinstall hook uses the built-in Render flag to install the scanner and run an offline smoke check before startup. No new environment keys are required. Other hosts should run `npm ci && npm run moderation:setup && npm run moderation:check` at build time, then `npm start`. The installer uses Python 3.12 or uv, and can bootstrap uv from Python 3 and pip on Linux. Keep the virtual environment and model cache available to the running service. Neither is committed. The worker uses a CPU, temporary disk for one attachment at a time, and no paid inference API. Provision memory for the Node app and the resident Python models. A small hosting instance may need more memory.
 
 - The [HaGeZi medium threat list](https://github.com/hagezi/dns-blocklists#tif) refreshes in the background every six hours. The app compares domain names and subdomains locally. It never visits a submitted link, expands redirects or sends the URL for analysis. A match is a risk signal. An unlisted URL has no safety guarantee. After 36 hours without an update, messages containing links wait for a user retry.
 - The server checks submitted text, captions, filenames and edits. It does not receive drafts for moderation. Keyword and code-pattern rules are limited, especially across languages. Messages remain plain text.

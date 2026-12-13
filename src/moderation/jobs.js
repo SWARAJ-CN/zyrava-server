@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { ChatSafetyError } from "./policy.js";
 
 // Short responses keep the proxy alive during long video checks. Repeated
@@ -9,7 +10,13 @@ export async function completeChatCheck(id, finish) {
   if (!task) {
     if (running >= 8) throw new ChatSafetyError("scan_unavailable");
     running++;
-    task = Promise.resolve().then(finish);
+    // Retry an interrupted check once against the same uploaded file. Keep
+    // this inside the shared job so polling cannot start concurrent retries.
+    task = Promise.resolve().then(finish).catch(async error => {
+      if (!(error instanceof ChatSafetyError) || error.category !== "scan_unavailable") throw error;
+      await delay(1000);
+      return finish();
+    });
     pending.set(id, task);
     const expire = () => {
       running--;

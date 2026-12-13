@@ -17,9 +17,17 @@ let idleTimer;
 let queue = Promise.resolve();
 let lastCheck = null;
 
+// Still photos use visual detection, OCR and QR, independent of speech.
+export function missingScannerComponent(kind, available = existsSync) {
+  if (!available(python)) return "scanner runtime";
+  if (kind !== "image" && !available(weights)) return "speech model";
+  return null;
+}
+
 export function mediaStatus() {
-  const installed = existsSync(python) && existsSync(weights);
-  return !installed || lastCheck === false ? "unavailable" : lastCheck ? "ready" : "installed";
+  if (missingScannerComponent("image") || lastCheck === false) return "unavailable";
+  if (missingScannerComponent("audio")) return "images only";
+  return lastCheck ? "ready" : "installed";
 }
 
 function start() {
@@ -108,16 +116,25 @@ export async function enforceAnalysis(result, context) {
 }
 
 async function scan(attachment, context) {
-  if (!existsSync(python) || !existsSync(weights)) throw new ChatSafetyError("scan_unavailable");
+  const missing = missingScannerComponent(attachment.kind);
+  if (missing) {
+    console.warn("[moderation] Missing " + missing + ". Run npm run moderation:setup.");
+    throw new ChatSafetyError("scan_unavailable");
+  }
+  let stage = "temporary storage";
   let dir;
   let result;
   try {
     dir = await mkdtemp(join(tmpdir(), "zyrava-check-"));
     const file = join(dir, "media");
+    stage = "media download";
     await download(attachment.url, file);
+    stage = "media analysis";
     result = await analyze(file, attachment.kind);
     lastCheck = true;
   } catch {
+    // Keep URLs, filenames, file contents and worker output out of logs.
+    console.warn("[moderation] Safety check failed during " + stage + ".");
     lastCheck = false;
     throw new ChatSafetyError("scan_unavailable");
   } finally {

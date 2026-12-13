@@ -8,7 +8,7 @@ import { ChatReport } from "../src/models/ChatReport.js";
 import { classifyText, moderateText, ChatSafetyError } from "../src/moderation/policy.js";
 import { riskHosts, listedHost } from "../src/moderation/reputation.js";
 import { completeChatCheck } from "../src/moderation/jobs.js";
-import { enforceAnalysis, scanAttachment } from "../src/moderation/media.js";
+import { enforceAnalysis, missingScannerComponent, scanAttachment } from "../src/moderation/media.js";
 import { sendMessage } from "../src/services/communityService.js";
 import { editMessage } from "../src/services/chatActions.js";
 import { claimUpload } from "../src/services/mediaService.js";
@@ -147,4 +147,40 @@ test("report routes are mounted behind the admin gate", () => {
   const guard = adminRoutes.stack.findIndex(layer => layer.name === "requireAdmin");
   const reports = adminRoutes.stack.findIndex(layer => layer.name === "router" && layer.regexp.test("/fraud"));
   assert.ok(guard >= 0 && reports > guard);
+});
+
+test("image scanning can run without speech weights, but never without the worker", () => {
+  const visualOnly = filename => !filename.endsWith("model.bin");
+  assert.equal(missingScannerComponent("image", visualOnly), null);
+  assert.equal(missingScannerComponent("image", () => false), "scanner runtime");
+  for (const kind of ["audio", "video"]) {
+    assert.equal(missingScannerComponent(kind, visualOnly), "speech model");
+    assert.equal(missingScannerComponent(kind, () => true), null);
+  }
+});
+
+test("concurrent polls share one retry of a temporary scan failure, never a policy block", async () => {
+  let attempts = 0;
+  const finish = async () => {
+    if (++attempts === 1) throw new ChatSafetyError("scan_unavailable");
+    return { id };
+  };
+  const poll = () => completeChatCheck("transient-photo", finish);
+  assert.deepEqual(await Promise.all([poll(), poll()]), [{ id }, { id }]);
+  assert.equal(attempts, 2);
+  let blocked = 0;
+  await assert.rejects(completeChatCheck("blocked-photo", async () => {
+    blocked++;
+    throw new ChatSafetyError("explicit_media");
+  }), { status: 422, category: "explicit_media" });
+  assert.equal(blocked, 1);
+});
+
+test("a persistent scanner outage stops after one retry and never approves the upload", async () => {
+  let attempts = 0;
+  await assert.rejects(completeChatCheck("offline-photo", async () => {
+    attempts++;
+    throw new ChatSafetyError("scan_unavailable");
+  }), { status: 503, category: "scan_unavailable" });
+  assert.equal(attempts, 2);
 });
