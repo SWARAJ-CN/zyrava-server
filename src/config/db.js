@@ -12,6 +12,7 @@ import { Session } from "../models/Session.js";
 import { LikedSong } from "../models/LikedSong.js";
 import { Playlist } from "../models/Playlist.js";
 import { HistoryEvent } from "../models/historyEvent.js";
+import { LinkSearch } from "../models/LinkSearch.js";
 import { KnownSong } from "../models/knownSong.js";
 import { ChatRequest } from "../models/ChatRequest.js";
 import { Conversation } from "../models/Conversation.js";
@@ -63,6 +64,7 @@ export async function connectDb() {
       LikedSong.init(),
       Playlist.init(),
       HistoryEvent.init(),
+      LinkSearch.init(),
       KnownSong.init(),
       ChatRequest.init(),
       Conversation.init(),

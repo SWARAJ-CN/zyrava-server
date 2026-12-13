@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import { v2 as cloudinary } from 'cloudinary';
+import { missingScannerComponent } from '../src/moderation/media.js';
 import { MediaUpload } from '../src/models/MediaUpload.js';
 import { Message } from '../src/models/Message.js';
 import { User } from '../src/models/User.js';
@@ -52,6 +56,41 @@ test('completion and attachment claims are scoped to the owner, purpose and conv
  t.mock.method(MediaUpload,'findOneAndUpdate',async filter=>{captured=filter;return null;});
  await assert.rejects(claimUpload(owner,id,'chat','client-1',thread),/unavailable/);
  assert.equal(captured.owner,owner);assert.equal(captured.conversation,thread);assert.equal(captured.purpose,'chat');assert.equal(captured.usedBy,null);
+});
+test('upload completion saves ten decoded seconds even when the original reports one', {
+  skip: missingScannerComponent('audio') || false,
+}, async t => {
+  // Generate silent mono PCM. Run the real audio worker without contacting storage or MongoDB.
+  const samples = 16000 * 10;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF');
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+
+  const row = { ...upload(), kind: 'audio', name: 'Voice note 123.webm' };
+  t.mock.method(MediaUpload, 'findOne', async () => row);
+  t.mock.method(MediaUpload, 'findOneAndUpdate', async (_, update) => Object.assign(row, update.$set));
+  t.mock.method(cloudinary.api, 'resource', async () => ({
+    ...resource(), resource_type: 'video', format: 'webm', width: 0, height: 0, duration: 0.98,
+  }));
+  const get = t.mock.method(https, 'get', (_url, _options, receive) => {
+    receive(Object.assign(Readable.from([wav]), { statusCode: 200 }));
+    return new EventEmitter();
+  });
+  assert.equal((await finishUpload(owner, id)).duration, 10);
+  assert.equal(row.chatApproved, true);
+  assert.equal(row.attachment.duration, 10);
+  assert.equal((await finishUpload(owner, id)).duration, 10);
+  assert.equal(get.mock.callCount(), 1);
 });
 test('cancellation retains the record for late-upload cleanup and cannot delete a sent attachment',async t=>{
  t.mock.method(MediaUpload,'findOneAndUpdate',async filter=>filter.usedBy===null?upload():null);

@@ -37,18 +37,25 @@ export const uploadSchema = envelope(
 const reference = envelope(z.object({ uploadId: id }).strict());
 export const mediaRoutes = Router();
 mediaRoutes.use(requireAuth, verifyCsrf);
-mediaRoutes.use(
+
+// A long video may take several 8-second completion polls. Give those
+// requests their own budget, keeping the grant and cleanup paths available.
+const perAccount = (limit) =>
   rateLimit({
     windowMs: 60000,
-    limit: 30,
+    limit,
     keyGenerator: (req) => req.userId,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many uploads. Please wait a minute." },
-  }),
-);
+  });
+const grants = perAccount(30);
+const completions = perAccount(90);
+const discards = perAccount(30);
+
 mediaRoutes.post(
   "/sign",
+  grants,
   validate(uploadSchema),
   asyncHandler(async (req, res) => {
     if (req.valid.body.purpose === "chat") {
@@ -60,6 +67,7 @@ mediaRoutes.post(
 );
 mediaRoutes.post(
   "/renew",
+  grants,
   validate(reference),
   asyncHandler(async (req, res) => {
     const row = await media.ownedUpload(req.userId, req.valid.body.uploadId);
@@ -72,6 +80,7 @@ mediaRoutes.post(
 );
 mediaRoutes.post(
   "/complete",
+  completions,
   validate(reference),
   asyncHandler(async (req, res) => {
     const row = await media.ownedUpload(req.userId, req.valid.body.uploadId);
@@ -87,12 +96,13 @@ mediaRoutes.post(
       row.purpose === "chat"
         ? await completeChatCheck(String(row._id), finish)
         : await finish();
-    if (!attachment) return res.status(202).json({ scanning: true });
+    if (!attachment) return res.status(202).json({ scanning: true, retryAfterMs: 2000 });
     res.json({ attachment });
   }),
 );
 mediaRoutes.post(
   "/discard",
+  discards,
   validate(reference),
   asyncHandler(async (req, res) => {
     await media.discardUpload(req.userId, req.valid.body.uploadId);

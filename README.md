@@ -237,6 +237,12 @@ client for the new `/api/media/*` and `/api/profile/*` routes.
   per file at the application layer. Cloudinary must allow that size for both
   image and video resources (audio uses video storage). The client sends larger
   files in 16 MiB chunks. Profile images have a separate 5 MiB limit.
+- Each account has separate per-minute limits for issuing or renewing upload
+  grants (30), checking completion (90) and discarding files (30). The global
+  request limit still applies. A pending scan returns HTTP 202 with a delay
+  in `retryAfterMs`. The client waits before checking the same upload again.
+  On HTTP 429 it respects `Retry-After`. A manual retry after a temporary
+  check failure reuses the transferred file while the draft remains open.
 - Images use signed `f_auto,q_auto` delivery URLs. Chat images are limited to
   1200px; profile photos use a 320px automatic square crop. These URLs must not
   be transformed again by a client image helper, which would invalidate the
@@ -247,8 +253,9 @@ client for the new `/api/media/*` and `/api/profile/*` routes.
   has expired plus a one-day grace period. Cleanup runs hourly while the backend
   is awake and on startup. Run `npm run media:cleanup` to trigger it manually.
 
-`node --test tests/media-sharing.test.js` covers upload validation, ownership,
-message persistence, retry behavior, optimized URLs, and cancellation cleanup.
+`node --test tests/media-sharing.test.js tests/media-rate-limit.test.js` covers
+upload validation, ownership, message persistence, rate limits, retry behavior,
+optimized URLs and cancellation cleanup.
 
 ## Chat controls
 
@@ -294,6 +301,7 @@ The worker uses CPU and temporary disk for one attachment at a time. Provision m
 - The server checks submitted text, captions, filenames and edits. It does not receive drafts for moderation. Keyword and code-pattern rules are limited, especially across languages. Messages remain plain text.
 - The profanity filter checks all 60 language lists locally for every message, including mixed-language chat. It also checks text extracted from uploads. Coverage varies by language, dialect and transcription quality. The filter can miss slang or flag words with innocent meanings. To adjust it, edit `src/moderation/profanity-terms.js` and add both blocked and allowed examples to `tests/profanity.test.js`. Use hyphens between words of a phrase. Run `node --test tests/profanity.test.js tests/chat-moderation.test.js tests/chat-language-paths.test.js`. In the adjacent `zyrava` web checkout, run `node scripts/sync-chat-moderation.mjs` and `node --test tests/chat-moderation.test.mjs`. Ship the generated preview files with the web app. The API checks each submission independently, including retries. Deploy the API first. Socket.IO accepts only typing indicators from clients. See `docs/chat-moderation.md` in the web checkout for coverage and maintenance.
 - For chat uploads, including view-once media, the worker reads the authenticated delivery file. [NudeNet](https://pypi.org/project/nudenet/) checks images and sampled frames. RapidOCR and OpenCV read text and QR codes. [Whisper tiny](https://huggingface.co/Systran/faster-whisper-tiny) transcribes speech locally. Check model and dependency licenses before deployment. No transcripts are saved. For clips with sound the visual worker exits before the speech worker starts, so the two model sets do not share memory. Both checks must succeed before approval. Long scans poll the same completion route. Incomplete or unavailable checks prevent delivery and return a retry prompt.
+- Chat blocks exposed chests (including shirtless men), genitals, buttocks and anus. The scanner checks the same exposure categories regardless of gender. A face, exposed midriff or bare arms alone do not trigger this rule. Small, obscured or compressed details can be missed. Run `npm run moderation:check` to check the policy and the Node/Python media pipeline using generated fixtures.
 - Video frames are sampled about once a second and visible text every three seconds. Brief content, quiet speech and unfamiliar languages can be missed. Automatic detections can be wrong. The admin queue is for human review and does not suspend accounts.
 - Only the sender reference, conversation reference, category, signal, source, review status and timestamps go into reports. The admin view resolves the current sender name and email. The 30-day expiry uses a MongoDB TTL index. If automatic index management is disabled, create the indexes defined in `src/models/ChatReport.js` during deployment.
 - The completion queue and feed cache are process-local. For multiple API instances use sticky routing for upload completion or a shared queue. Size the temporary disk for the allowed upload limit. The service must reach the protected media CDN and the fixed threat feed.

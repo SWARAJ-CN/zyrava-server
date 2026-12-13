@@ -1,12 +1,66 @@
 """Offline smoke check using generated examples, without reading any chat data."""
+import importlib.util
 import subprocess
 import tempfile
 import wave
 from pathlib import Path
+from unittest.mock import Mock
 
 import av
 import cv2
 import numpy as np
+
+
+def check_visual_policy(directory, image):
+    # Python runs in isolated mode. Load this worker by path and feed it
+    # detector results so the test suite needs no sensitive fixtures.
+    spec = importlib.util.spec_from_file_location("worker", Path(__file__).with_name("worker.py"))
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    worker.visual = Mock()
+    worker.ocr = Mock(return_value=([], None))
+    worker.qr = Mock()
+    worker.qr.detectAndDecodeMulti.return_value = (False, (), None, None)
+
+    def hit(label, score):
+        return {"class": label, "score": score, "box": [620, 364, 20, 20]}
+
+    for label in ("MALE_BREAST_EXPOSED", "FEMALE_BREAST_EXPOSED",
+                  "MALE_GENITALIA_EXPOSED", "FEMALE_GENITALIA_EXPOSED",
+                  "ANUS_EXPOSED", "BUTTOCKS_EXPOSED"):
+        worker.visual.detect.return_value = [hit(label, 0.90)]
+        assert worker.scan(directory / "music.png", "image")["explicit"], label
+        worker.visual.detect.return_value = [hit(label, 0.30)]
+        assert not worker.check_exposure(image, worker.visual, full=True), label
+
+    worker.visual.detect.return_value = [hit(label, 0.99) for label in (
+        "FACE_MALE", "FACE_FEMALE", "BELLY_EXPOSED", "ARMPITS_EXPOSED",
+        "FEMALE_BREAST_COVERED", "FEMALE_GENITALIA_COVERED", "BUTTOCKS_COVERED",
+    )]
+    assert not worker.scan(directory / "music.png", "image")["explicit"]
+
+    # A weak detection on an intermediate video frame can be confirmed
+    # by a bounded close-up even at the bottom-right edge of the frame.
+    worker.visual.detect.side_effect = [
+        [hit("MALE_GENITALIA_EXPOSED", 0.35)], [hit("MALE_GENITALIA_EXPOSED", 0.65)],
+    ]
+    assert worker.check_exposure(image, worker.visual, full=False)
+    crop = worker.visual.detect.call_args.args[0]
+    assert crop.size and np.shares_memory(crop, image[-1:, -1:])
+
+    # A subject too small to register in the original can first appear
+    # in the central crop. A weak hint alone must never be enough.
+    weak = hit("MALE_BREAST_EXPOSED", 0.35)
+    for score, expected in [(0.35, False), (0.70, True)]:
+        worker.visual.detect.side_effect = [[], [weak], [hit("MALE_BREAST_EXPOSED", score)]]
+        assert worker.check_exposure(image, worker.visual, full=True) == expected
+
+    # Only the second half of the generated clip is dark. A detection
+    # there must stop delivery even though the first frame was allowed.
+    worker.visual.detect.side_effect = lambda frame: (
+        [hit("MALE_BREAST_EXPOSED", 0.65)] if frame.mean() < 10 else [])
+    assert worker.scan(directory / "music.mp4", "video")["explicit"]
+    print("Visual policy checks passed for exposed and covered areas, close-ups and later video frames.")
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -21,9 +75,10 @@ with tempfile.TemporaryDirectory() as folder:
     assert ok
     (directory / "media").write_bytes(jpeg.tobytes())
     video = cv2.VideoWriter(str(directory / "music.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 8, (640, 384))
-    for _ in range(16):
-        video.write(image)
+    for index in range(16):
+        video.write(image if index < 8 else np.zeros_like(image))
     video.release()
+    check_visual_policy(directory, image)
     with wave.open(str(directory / "silence.wav"), "wb") as audio:
         audio.setparams((1, 2, 16000, 32000, "NONE", "uncompressed"))
         audio.writeframes(bytes(64000))

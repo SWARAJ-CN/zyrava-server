@@ -63,13 +63,21 @@ export const registerLimiter = rateLimit({
  * Listening history is written by the app as it plays, so the ceiling is per
  * account rather than per network: a shared family connection can still stream.
  */
-export const historyLimiter = rateLimit({
+const historyLimits = {
   windowMs: 60 * 1000,
   limit: 30,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   keyGenerator: (req) => req.userId ?? req.ip,
+};
+export const historyLimiter = rateLimit({
+  ...historyLimits,
   message: message("Too many history writes at once. The app will catch up."),
+});
+// A burst of link lookups should not consume the listening history budget.
+export const linkSearchLimiter = rateLimit({
+  ...historyLimits,
+  message: message("Too many link searches. Please try again shortly."),
 });
 
 /**

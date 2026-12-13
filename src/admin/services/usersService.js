@@ -1,4 +1,5 @@
 import { ListenerFeedback } from "../../models/HomeEngagement.js";
+import { LinkSearch } from "../../models/LinkSearch.js";
 import { PushDevice } from "../../models/PushDevice.js";
 import {
   escapeRegex,
@@ -403,6 +404,7 @@ export async function deleteUser(id, confirm) {
     historyEvents().deleteMany({ user: uid }),
     knownSongs().deleteMany({ user: uid }),
     ListenerFeedback.deleteMany({ user: uid }),
+    LinkSearch.deleteMany({ user: uid }),
     PushDevice.deleteMany({ user: uid }),
   ]);
 

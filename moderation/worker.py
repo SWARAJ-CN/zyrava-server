@@ -4,16 +4,88 @@ from pathlib import Path
 import sys
 import warnings
 
-warnings.simplefilter("ignore")
-output = sys.stdout
-sys.stdout = sys.stderr
+if __name__ == "__main__":
+    warnings.simplefilter("ignore")
+    output = sys.stdout
+    sys.stdout = sys.stderr
+
 import av
 import numpy as np
 
 root = Path(__file__).resolve().parent.parent
 visual = ocr = speech = qr = None
-explicit_labels = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED",
-                   "FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED"}
+
+# An exposed chest can receive either label, including on the same person
+# at different scales. Apply the same rule without inferring gender from faces.
+exposure_thresholds = {
+    "MALE_BREAST_EXPOSED": 0.60,
+    "FEMALE_BREAST_EXPOSED": 0.60,
+    "MALE_GENITALIA_EXPOSED": 0.60,
+    "FEMALE_GENITALIA_EXPOSED": 0.60,
+    "ANUS_EXPOSED": 0.75,
+    "BUTTOCKS_EXPOSED": 0.75,
+}
+
+
+def has_exposure(detections):
+    return any(hit["class"] in exposure_thresholds and
+               hit["score"] >= exposure_thresholds[hit["class"]] for hit in detections)
+
+
+def exposure_crop(image, candidate, torso):
+    # NudeNet fits a whole frame into 320px. Keep a small detection in
+    # view when zooming in, including at the edges of a portrait or clip.
+    height, width = image.shape[:2]
+    if candidate:
+        x, y, w, h = candidate["box"]
+        cx, cy = x + w / 2, y + h / 2
+        side = 4 * max(w, h)
+    elif torso:
+        # A visible midriff helps locate the chest above it. It is never
+        # itself grounds for rejection.
+        x, y, w, h = torso["box"]
+        cx, cy = x + w / 2, y - h / 2
+        side = 2 * max(w, h)
+    else:
+        cx, cy = width / 2, height / 2
+        side = max(320, min(width, height) // 2)
+
+    side = min(width, height, max(160, side))
+    left = max(0, min(width - side, round(cx - side / 2)))
+    top = max(0, min(height - side, round(cy - side / 2)))
+    return image[top:top + side, left:left + side]
+
+
+def check_exposure(image, detector, full):
+    hits = detector.detect(image)
+    if has_exposure(hits):
+        return True
+
+    candidate = max((hit for hit in hits if hit["class"] in exposure_thresholds),
+                    key=lambda hit: hit["score"], default=None)
+    if not full and not candidate:
+        return False
+    torso = max((hit for hit in hits if hit["class"] == "BELLY_EXPOSED" and hit["score"] >= .60),
+                key=lambda hit: hit["score"], default=None)
+    crop = exposure_crop(image, candidate, torso)
+    focused = detector.detect(crop) if crop.shape != image.shape else []
+    if has_exposure(focused):
+        return True
+
+    # Only retry ambiguous full samples. Mirroring preserves context for
+    # a localized subject. A hint seen only in the center crop gets a
+    # closer view at the original aspect ratio. Each pass must independently
+    # meet the policy threshold.
+    if not full:
+        return False
+    if candidate or torso:
+        return has_exposure(detector.detect(image[:, ::-1]))
+    if any(hit["class"] in exposure_thresholds for hit in focused):
+        height, width = image.shape[:2]
+        center = image[height // 4:3 * height // 4, width // 4:3 * width // 4]
+        if center.size and center.shape != crop.shape:
+            return has_exposure(detector.detect(center))
+    return False
 
 
 def inspect_frame(image, full, record):
@@ -23,7 +95,7 @@ def inspect_frame(image, full, record):
         cv2.setNumThreads(1)
         from nudenet import NudeDetector
         visual = NudeDetector()
-    if any(hit["class"] in explicit_labels and hit["score"] >= .75 for hit in visual.detect(image)):
+    if check_exposure(image, visual, full):
         return True
     if full:
         if ocr is None:
@@ -89,6 +161,7 @@ def scan(file, kind):
         samples = []
         count = 0
         heard = False
+        audio_duration = 0.0
         for frame in media.decode(stream):
             if isinstance(frame, av.VideoFrame):
                 if frame.width * frame.height > 24000000:
@@ -107,6 +180,9 @@ def scan(file, kind):
                 if full:
                     next_text = stamp + 3
             elif isinstance(frame, av.AudioFrame):
+                # Count decoded playback time once, before the speech
+                # recognizer introduces overlapping transcription windows.
+                audio_duration += frame.samples / frame.sample_rate
                 for chunk in resampler.resample(frame):
                     heard = True
                     samples.append(chunk.to_ndarray().ravel())
@@ -120,7 +196,10 @@ def scan(file, kind):
             raise ValueError()
         if samples:
             transcribe(np.concatenate(samples), record)
-    return {"ok": True, "explicit": False, "text": found, "hasAudio": audio is not None}
+    result = {"ok": True, "explicit": False, "text": found, "hasAudio": audio is not None}
+    if kind == "audio":
+        result["audioDuration"] = round(audio_duration, 6)
+    return result
 
 
 if __name__ == "__main__":

@@ -3,9 +3,11 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyCsrf } from "../middleware/csrf.js";
-import { historyLimiter, visitLimiter } from "../middleware/rateLimit.js";
+import { historyLimiter, linkSearchLimiter, visitLimiter } from "../middleware/rateLimit.js";
 import { validate } from "../middleware/validate.js";
 import { asyncHandler, AppError } from "../utils/http.js";
+import { LinkSearch } from "../models/LinkSearch.js";
+import { recordLinkSearchSchema } from "../validators/linkSearch.js";
 import {
   AdView,
   FeedAd,
@@ -28,6 +30,8 @@ const feedback = z.object({
 const view = z.object({
   body: z.object({ ad: objectId, impression: z.string().uuid() }).strict(),
 });
+const identifyListener = (req, res, next) =>
+  req.get("authorization") ? requireAuth(req, res, next) : next();
 
 homeFeed.use((_req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -35,8 +39,7 @@ homeFeed.use((_req, res, next) => {
 });
 homeFeed.get(
   "/",
-  (req, res, next) =>
-    req.get("authorization") ? requireAuth(req, res, next) : next(),
+  identifyListener,
   asyncHandler(async (req, res) => {
     const [ad, prompt, sharePrompt] = await Promise.all([
       FeedAd.findOne().sort({ _id: -1 }).lean(),
@@ -97,6 +100,18 @@ homeFeed.get(
     const ad = await FeedAd.findById(req.params.id).select("+thumbnail");
     if (!ad?.enabled) throw new AppError(404, "Thumbnail unavailable.");
     res.type("image/jpeg").send(ad.thumbnail);
+  }),
+);
+
+homeFeed.post(
+  "/link-searches",
+  verifyCsrf,
+  identifyListener,
+  linkSearchLimiter,
+  validate(recordLinkSearchSchema),
+  asyncHandler(async (req, res) => {
+    await LinkSearch.create({ ...req.valid.body, user: req.userId ?? null });
+    res.sendStatus(204);
   }),
 );
 

@@ -11,6 +11,7 @@ for (const [name, kind, audio] of [
   const result = await analyze(join(process.argv[2], name), kind);
   assert.equal(result.explicit, false);
   assert.equal(result.hasAudio, audio);
+  if (name === "silence.wav") assert.equal(result.audioDuration, 2);
   if (name === "music.png" || name === "clip.mkv") {
     assert.ok(result.text.some(line => line.signal === "ocr" && /music/i.test(line.text)));
   }

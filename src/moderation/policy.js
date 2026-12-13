@@ -10,7 +10,7 @@ const messages = {
   listed_link: "A link matches a domain on a threat list. Remove the link before sending.",
   abuse: "Your message contains inappropriate language. Please edit it before sending.",
   unsafe_code: "Active code and executable markup aren’t allowed in chat.",
-  explicit_media: "This upload may contain nudity. Please choose a different file.",
+  explicit_media: "This upload may show nudity or a bare chest. Please choose another file.",
   scan_unavailable: "We couldn’t finish the safety check. Please try again in a moment.",
 };
 

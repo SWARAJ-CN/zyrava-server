@@ -81,7 +81,12 @@ export async function finishUpload(owner, id) {
     const context = { sender: owner, conversation: upload.conversation };
     // The client never chooses the scan URL or supplies the approval flag.
     await moderateText(upload.name, { ...context, source: "filename" });
-    await scanAttachment(attachment, { ...context, source: upload.kind });
+    const { audioDuration } = await scanAttachment(attachment, { ...context, source: upload.kind });
+    // The original recording can have incomplete container metadata. Save
+    // the duration of the exact audio stream that recipients will play.
+    if (upload.kind === "audio" && Number.isFinite(audioDuration) && audioDuration > 0) {
+      attachment.duration = audioDuration;
+    }
   }
   const saved = await MediaUpload.findOneAndUpdate(
     { _id: id, owner, usedBy: null, expiresAt: mongoose.trusted({ $gt: new Date() }) },

@@ -123,8 +123,15 @@ test("media detections use the same policy without retaining a transcript or ima
       ...context, source: "video", category: "abuse", signal,
     });
   }
-  await assert.rejects(enforceAnalysis({ explicit: true, text: [] }, { ...context, source: "image" }), { category: "explicit_media" });
-  assert.equal(reports.mock.callCount(), 10);
+  for (const source of ["image", "video"]) {
+    await assert.rejects(enforceAnalysis({ explicit: true, text: [] }, { ...context, source }), {
+      status: 422, category: "explicit_media", message: /bare chest/,
+    });
+    assert.deepEqual(reports.mock.calls.at(-1).arguments[0], {
+      ...context, source, category: "explicit_media", signal: "visual",
+    });
+  }
+  assert.equal(reports.mock.callCount(), 11);
   assert.ok(!JSON.stringify(reports.mock.calls).includes("OTP"));
 });
 

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { HistoryEvent } from "../models/historyEvent.js";
+import { LinkSearch } from "../models/LinkSearch.js";
 import { KnownSong } from "../models/knownSong.js";
 import { toSong } from "./libraryService.js";
 import {
@@ -285,6 +286,7 @@ export async function clearAll(userId) {
   const [events, songs] = await Promise.all([
     HistoryEvent.deleteMany({ user: userId }),
     KnownSong.deleteMany({ user: userId }),
+    LinkSearch.deleteMany({ user: userId }),
   ]);
 
   return { removed: { events: events.deletedCount, songs: songs.deletedCount } };

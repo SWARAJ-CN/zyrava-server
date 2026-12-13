@@ -125,6 +125,7 @@ async function scan(attachment, context) {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
   await enforceAnalysis(result, context);
+  return { audioDuration: result.audioDuration };
 }
 
 // Serialize attachments to bound decoder and model memory across concurrent uploads.
