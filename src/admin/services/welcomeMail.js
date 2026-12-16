@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import nodemailer from "nodemailer";
 import { emailField } from "../../validators/auth.js";
 import { adminEnv } from "../env.js";
+import { AppError } from "../lib/async.js";
 
 const site = "https://zyrava.vercel.app";
 const replyTo = "zyrava00@gmail.com";
@@ -63,17 +64,77 @@ function message(id, origin) {
   };
 }
 
-// Use the existing SMTP account for both manual and scheduled delivery.
+const relayUrl = "https://zyrava-admin.vercel.app/api/welcome-email";
+const knownIssues = new Set([
+  "relay_config", "relay_auth", "relay_missing", "smtp_config", "smtp_connect", "smtp_tls",
+  "smtp_auth", "smtp_recipient", "smtp_rejected", "smtp_busy", "render_smtp", "unconfirmed",
+]);
+
+export class WelcomeDeliveryError extends AppError {
+  constructor(issue) {
+    super(502, "The email service did not confirm the send.");
+    this.issue = knownIssues.has(issue) ? issue : "unconfirmed";
+  }
+}
+
+export function deliveryFailure(error) {
+  if (error instanceof WelcomeDeliveryError) return error;
+  let issue = "unconfirmed";
+  if (error?.code === "EAUTH") issue = "smtp_auth";
+  else if (error?.code === "ETLS") issue = "smtp_tls";
+  else if (error?.responseCode >= 400 && error.responseCode < 500) issue = "smtp_busy";
+  else if (error?.command === "RCPT TO" || error?.rejected?.length) issue = "smtp_recipient";
+  else if (error?.responseCode >= 500) issue = "smtp_rejected";
+  else if (error?.command === "CONN" || ["EDNS", "ECONNECTION"].includes(error?.code)) {
+    issue = process.env.RENDER === "true" && [25, 465, 587].includes(Number(process.env.SMTP_PORT || 587))
+      ? "render_smtp" : "smtp_connect";
+  }
+  return new WelcomeDeliveryError(issue);
+}
+
+// Render Free cannot reach SMTP. An opted-in deployment hands the fixed message
+// to our admin function over HTTPS. Never retry over a second transport.
+function relayMailer(secret, origin) {
+  return async ({ id, to, deliveryId, verifyOnly }) => {
+    const mail = verifyOnly ? null : message(id, origin);
+    const body = JSON.stringify(verifyOnly ? { issuedAt: Date.now(), deliveryId, verifyOnly: true } : {
+      issuedAt: Date.now(), deliveryId, to, subject: mail.subject, text: mail.text,
+      html: mail.html, unsubscribe: mail.headers["List-Unsubscribe"],
+    });
+    const signature = createHmac("sha256", secret).update("zyrava-welcome-v1\n").update(body).digest("hex");
+    const response = await fetch(relayUrl, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(55_000),
+      headers: { "Content-Type": "application/json", "X-Zyrava-Signature": signature },
+      body,
+    });
+    if ([301, 302, 303, 307, 308, 404, 405].includes(response.status)) {
+      throw new WelcomeDeliveryError("relay_missing");
+    }
+    const result = await response.json().catch(() => null);
+    const confirmed = verifyOnly ? result?.verified : result?.accepted;
+    if (!response.ok || confirmed !== true || result.deliveryId !== deliveryId) {
+      throw new WelcomeDeliveryError(result?.issue ?? (
+        [401, 403].includes(response.status) ? "relay_auth" : "unconfirmed"
+      ));
+    }
+  };
+}
+
+// Both manual and scheduled sends use exactly one delivery path.
 export function createWelcomeMailer(settings = process.env) {
-  const sender = validAddress(settings.SMTP_USER);
-  if (!sender || !adminEnv.jwtSecret || !URL.canParse(adminEnv.apiUrl)) return null;
+  if (!adminEnv.jwtSecret || !URL.canParse(adminEnv.apiUrl)) return null;
   const { protocol, hostname, origin } = new URL(adminEnv.apiUrl);
+  const secret = settings.ADMIN_WELCOME_RELAY_SECRET?.trim();
+  if (secret) return secret.length >= 32 && protocol === "https:" ? relayMailer(secret, origin) : null;
   if (protocol !== "https:" && !(protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname))) return null;
+  const sender = validAddress(settings.SMTP_USER);
+  if (!sender) return null;
   const from = `ZYRAVA <${sender}>`;
   const port = Number(settings.SMTP_PORT || 587);
-  const host = settings.SMTP_HOST?.trim();
+  const host = settings.SMTP_HOST?.trim().toLowerCase();
   const user = settings.SMTP_USER?.trim();
-  const pass = settings.SMTP_PASSWORD;
+  const gmail = host === "smtp.gmail.com" || host === "smtp.googlemail.com";
+  const pass = gmail ? settings.SMTP_PASSWORD?.replace(/\s/g, "") : settings.SMTP_PASSWORD;
   if (!host || !user || !pass || !Number.isInteger(port) || port < 1 || port > 65535) return null;
   const options = {
     host, port, auth: { user, pass }, secure: port === 465, requireTLS: port !== 465,
@@ -81,11 +142,12 @@ export function createWelcomeMailer(settings = process.env) {
     disableFileAccess: true, disableUrlAccess: true,
   };
   let transport;
-  return async ({ id, to, deliveryId }) => {
+  return async ({ id, to, deliveryId, verifyOnly }) => {
     transport ??= nodemailer.createTransport(options);
+    if (verifyOnly) return transport.verify();
     const result = await transport.sendMail({
       from, to, replyTo, messageId: `<${deliveryId}@${sender.split("@")[1]}>`, ...message(id, origin),
     });
-    if (!result.accepted?.length) throw new Error("Email was not accepted.");
+    if (!result.accepted?.length) throw Object.assign(new Error("Email was not accepted."), { command: "RCPT TO" });
   };
 }

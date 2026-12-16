@@ -7,9 +7,22 @@ import { Router } from "express";
 import { asyncHandler } from "../lib/async.js";
 import { requireDeleteEnabled } from "../lib/guards.js";
 import * as usersService from "../services/usersService.js";
-import { sendWelcomeEmail } from "../services/welcomeEmailService.js";
+import { sendWelcomeEmail, verifyWelcomeEmail } from "../services/welcomeEmailService.js";
+import { WelcomeDeliveryError } from "../services/welcomeMail.js";
 
 export const usersRoutes = Router();
+
+function welcomeResponse(action) {
+  return asyncHandler(async (req, res) => {
+    try {
+      res.json(await action(req.valid));
+    } catch (error) {
+      if (!(error instanceof WelcomeDeliveryError)) throw error;
+      // Only authenticated email endpoints receive the allowlisted issue code.
+      res.status(502).json({ error: error.message, mailIssue: error.issue });
+    }
+  });
+}
 
 usersRoutes.get(
   "/",
@@ -34,6 +47,13 @@ usersRoutes.get(
 );
 
 usersRoutes.post(
+  "/welcome-email/check",
+  rateLimit({ windowMs: 60_000, limit: 5, standardHeaders: "draft-7", legacyHeaders: false }),
+  validate(z.object({ body: z.object({}).strict(), query: z.object({}).strict() })),
+  welcomeResponse(verifyWelcomeEmail),
+);
+
+usersRoutes.post(
   "/:id/welcome-email",
   rateLimit({
     windowMs: 60_000,
@@ -47,9 +67,7 @@ usersRoutes.post(
     body: z.object({ confirm: z.literal("SEND"), expectedEmail: emailField }).strict(),
     query: z.object({}).strict(),
   })),
-  asyncHandler(async (req, res) => {
-    res.json(await sendWelcomeEmail(req.valid.params.id, req.valid.body.expectedEmail));
-  }),
+  welcomeResponse(({ params, body }) => sendWelcomeEmail(params.id, body.expectedEmail)),
 );
 
 usersRoutes.delete(

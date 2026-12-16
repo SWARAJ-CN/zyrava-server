@@ -4,7 +4,7 @@ import { adminEnv } from "../env.js";
 import { users, welcomeEmails, toObjectId } from "../lib/collections.js";
 import { AppError } from "../lib/async.js";
 import { userActivity } from "./userActivity.js";
-import { createWelcomeMailer, validAddress, welcomePreview } from "./welcomeMail.js";
+import { createWelcomeMailer, deliveryFailure, validAddress, welcomePreview, WelcomeDeliveryError } from "./welcomeMail.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -16,6 +16,16 @@ const deliver = createWelcomeMailer();
 export function welcomeSettings() {
   const configured = Boolean(deliver && adminEnv.configured);
   return { configured, automatic: configured && adminEnv.welcomeEmailAuto, days: DAYS, ...welcomePreview };
+}
+
+export async function verifyWelcomeEmail() {
+  if (!welcomeSettings().configured) throw new AppError(503, "Email is not configured.");
+  try {
+    await deliver({ verifyOnly: true, deliveryId: randomUUID() });
+    return { verified: true };
+  } catch (error) {
+    throw deliveryFailure(error);
+  }
 }
 
 export async function emailStates(ids) {
@@ -30,14 +40,19 @@ export function welcomeStatus(user, state, now) {
   else if (state?.unsubscribedAt) status = "unsubscribed";
   else if (state?.leaseUntil > now) status = "sending";
   else if (state?.sentAt && now - state.sentAt <= MINUTE) status = "sent";
+  else if (state?.unconfirmedAt && now - state.unconfirmedAt <= MINUTE) status = "checking";
   else if (state?.failedAt) status = "failed";
-  return { status, sentAt: state?.sentAt ?? null, source: state?.source ?? null };
+  return {
+    status, sentAt: state?.sentAt ?? null, source: state?.source ?? null,
+    issue: status === "failed" || status === "checking" ? state?.issue ?? null : null,
+  };
 }
 
 export function dueForWelcome(lastSeenAt, state, now) {
   return lastSeenAt instanceof Date && now - lastSeenAt > INACTIVE_MS &&
     !state?.unsubscribedAt && !(state?.leaseUntil > now) && !(state?.retryAt > now) &&
-    (!state?.sentAt || state.sentAt < lastSeenAt);
+    (!state?.sentAt || state.sentAt < lastSeenAt) &&
+    (!state?.unconfirmedAt || state.unconfirmedAt < lastSeenAt);
 }
 
 // One document per account. The unique _id makes this a single atomic claim
@@ -50,6 +65,7 @@ async function reserve(uid, lease, now, automaticSince) {
       unsubscribedAt: null,
       leaseUntil: { $not: { $gt: now } },
       sentAt: { $not: { $gte: before } },
+      unconfirmedAt: { $not: { $gte: before } },
       ...(automaticSince && { retryAt: { $not: { $gt: now } } }),
     }, {
       $set: { lease, leaseUntil: new Date(now.getTime() + 5 * MINUTE) },
@@ -89,18 +105,25 @@ async function sendTo(uid, expectedEmail, automaticSince = null) {
     started = true;
     try {
       await deliver({ id: String(uid), to, deliveryId });
-    } catch {
-      // Never log contact details, credentials or raw responses from the provider.
+    } catch (error) {
+      const failure = deliveryFailure(error);
+      const failedAt = new Date();
+      // An interrupted acknowledgement can follow a successful SMTP send.
+      // Require manual review instead of automatically mailing that absence twice.
       await welcomeEmails().updateOne(filter, {
-        $set: { failedAt: now, retryAt: new Date(now.getTime() + 6 * HOUR) },
+        $set: {
+          failedAt, issue: failure.issue, retryAt: new Date(+failedAt + 6 * HOUR),
+          ...(failure.issue === "unconfirmed" && { unconfirmedAt: failedAt }),
+        },
         $unset: release,
       });
-      throw new AppError(502, "The email service did not confirm the send.");
+      console.warn(`[admin] Welcome email (${source}): ${failure.issue}`);
+      throw failure;
     }
     const sentAt = new Date();
     const result = await welcomeEmails().updateOne(filter, {
       $set: { sentAt, source },
-      $unset: { ...release, failedAt: "", retryAt: "" },
+      $unset: { ...release, failedAt: "", retryAt: "", issue: "", unconfirmedAt: "" },
     });
     if (!result.matchedCount) throw new AppError(503, "Could not save the sending status.");
     return { sentAt, source };
@@ -156,8 +179,9 @@ export async function sendDueWelcomeEmails(signal) {
       try {
         await sendTo(user._id, validAddress(user.email), last);
       } catch (error) {
-        if (!(error instanceof AppError && error.status === 502)) throw error;
-        console.warn("[admin] Welcome email was not confirmed. Retry deferred.");
+        if (!(error instanceof WelcomeDeliveryError)) throw error;
+        // Do not try the entire contact list during a provider outage.
+        if (error.issue !== "smtp_recipient") return;
       }
       await delay(1000, undefined, { signal });
     }

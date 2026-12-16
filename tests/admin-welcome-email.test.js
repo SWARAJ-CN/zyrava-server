@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import mongoose from "mongoose";
 import nodemailer from "nodemailer";
@@ -16,6 +16,7 @@ Object.assign(process.env, {
   ADMIN_EMAIL: "admin@example.test", ADMIN_PASSWORD: randomUUID(), ADMIN_WELCOME_EMAIL_AUTO: "true",
   SMTP_HOST: "smtp.example.test", SMTP_PORT: "587", SMTP_USER: "hello@example.test",
   SMTP_PASSWORD: "test-only", ZYRAVA_API_URL: "https://api.example.test",
+  ADMIN_WELCOME_RELAY_SECRET: "", RENDER: "",
 });
 const { app } = await import("../src/app.js");
 const { adminEnv } = await import("../src/admin/env.js");
@@ -24,7 +25,8 @@ const { AdminSession } = await import("../src/models/AdminSession.js");
 const { login } = await import("../src/admin/services/authService.js");
 const { dueForWelcome, sendDueWelcomeEmails, welcomeStatus, welcomeSettings } =
   await import("../src/admin/services/welcomeEmailService.js");
-const { createWelcomeMailer, unsubscribeUser, validAddress } = await import("../src/admin/services/welcomeMail.js");
+const { createWelcomeMailer, deliveryFailure, unsubscribeUser, validAddress } =
+  await import("../src/admin/services/welcomeMail.js");
 const { addSocket, removeSocket } = await import("../src/realtime/presence.js");
 const { listUsers, deleteUser } = await import("../src/admin/services/usersService.js");
 const day = 86400000;
@@ -43,6 +45,7 @@ async function startApi(t) {
 function inbox(t) {
   const messages = [];
   t.mock.method(nodemailer, "createTransport", () => ({
+    async verify() { return true; },
     async sendMail(message) {
       messages.push(message);
       if (message.to === "reject@example.test") throw new Error("Private provider diagnostics");
@@ -59,6 +62,8 @@ test("more than ten full days, one email per absence, and a fresh absence after 
   assert.equal(dueForWelcome(ago(100), { sentAt: ago(12) }, now), false);
   assert.equal(dueForWelcome(ago(12), { sentAt: ago(12) }, now), false);
   assert.equal(dueForWelcome(ago(12), { sentAt: ago(13) }, now), true);
+  assert.equal(dueForWelcome(ago(12), { unconfirmedAt: ago(1) }, now), false);
+  assert.equal(dueForWelcome(ago(12), { unconfirmedAt: ago(13) }, now), true);
   assert.equal(dueForWelcome(ago(3), { sentAt: ago(13) }, now), false);
   for (const field of ["unsubscribedAt", "leaseUntil", "retryAt"]) {
     assert.equal(dueForWelcome(ago(11), { [field]: ago(-1) }, now), false);
@@ -139,6 +144,82 @@ test("SMTP uses the existing credentials, requires TLS, and checks recipient acc
   }
 });
 
+test("direct Gmail removes app password grouping and identifies Render connection errors", async t => {
+  let config;
+  t.mock.method(nodemailer, "createTransport", settings => {
+    config = settings;
+    return { verify: async () => true };
+  });
+  const deliver = createWelcomeMailer({
+    SMTP_HOST: "smtp.gmail.com", SMTP_PORT: "465", SMTP_USER: "team@example.test",
+    SMTP_PASSWORD: "test only fake pass",
+  });
+  await deliver({ verifyOnly: true });
+  assert.equal(config.auth.pass, "testonlyfakepass");
+  assert.equal(deliveryFailure({ command: "CONN" }).issue, "smtp_connect");
+  process.env.RENDER = "true";
+  try {
+    assert.equal(deliveryFailure({ command: "CONN" }).issue, "render_smtp");
+    assert.equal(deliveryFailure({ code: "EAUTH" }).issue, "smtp_auth");
+    assert.equal(deliveryFailure({ code: "ECONNRESET", command: "DATA" }).issue, "unconfirmed");
+  } finally {
+    process.env.RENDER = "";
+  }
+});
+
+test("Render relay signs the fixed message and keeps the SMTP credentials out of the request", async t => {
+  const secret = randomUUID();
+  assert.equal(createWelcomeMailer({ ...process.env, ADMIN_WELCOME_RELAY_SECRET: "short" }), null);
+  const deliver = createWelcomeMailer({ ADMIN_WELCOME_RELAY_SECRET: secret });
+  const deliveryId = randomUUID();
+  let calls = 0;
+  t.mock.method(nodemailer, "createTransport", () => assert.fail("No direct SMTP in relay mode"));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls++;
+    assert.equal(url, "https://zyrava-admin.vercel.app/api/welcome-email");
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers["X-Zyrava-Signature"],
+      createHmac("sha256", secret).update("zyrava-welcome-v1\n").update(init.body).digest("hex"));
+    const mail = JSON.parse(init.body);
+    assert(!init.body.includes(process.env.SMTP_PASSWORD) && !init.body.includes(secret));
+    assert.equal(mail.deliveryId, deliveryId);
+    assert(Math.abs(Date.now() - mail.issuedAt) < 5000);
+    if (mail.verifyOnly) {
+      assert.deepEqual(Object.keys(mail).sort(), ["deliveryId", "issuedAt", "verifyOnly"]);
+      return Response.json({ verified: true, deliveryId });
+    }
+    assert.equal(mail.to, to);
+    assert.equal(mail.subject, welcomeSettings().subject);
+    assert(mail.text.startsWith(welcomeSettings().text));
+    assert(mail.html.includes(mail.unsubscribe.slice(1, -1)));
+    return Response.json({ accepted: true, deliveryId });
+  });
+  await deliver({ id, to, deliveryId });
+  await deliver({ verifyOnly: true, deliveryId });
+  assert.equal(calls, 2);
+});
+
+test("relay rejects mismatched or missing confirmations and never falls back to SMTP", async t => {
+  const deliver = createWelcomeMailer({ ...process.env, ADMIN_WELCOME_RELAY_SECRET: randomUUID() });
+  t.mock.method(nodemailer, "createTransport", () => assert.fail("Ambiguous sends must not be retried"));
+  for (const [response, issue] of [
+    [new Response("missing", { status: 404 }), "relay_missing"],
+    [new Response("", { status: 307 }), "relay_missing"],
+    [new Response("private", { status: 401 }), "relay_auth"],
+    [Response.json({ issue: "smtp_auth" }, { status: 502 }), "smtp_auth"],
+    [Response.json({ issue: "private" }, { status: 502 }), "unconfirmed"],
+    [Response.json({ accepted: true, deliveryId: randomUUID() }), "unconfirmed"],
+    [new Response("<html>not a receipt</html>"), "unconfirmed"],
+  ]) {
+    const call = t.mock.method(globalThis, "fetch", async () => response);
+    await assert.rejects(deliver({ id, to, deliveryId: randomUUID() }), err =>
+      err.issue === issue && err.status === 502 && !err.message.includes("private"));
+    assert.equal(call.mock.callCount(), 1);
+    call.mock.restore();
+  }
+});
+
 test("only authenticated admins can send the fixed message for a user ID", async t => {
   let session;
   t.mock.method(AdminSession, "create", async row => { session = row; });
@@ -150,6 +231,12 @@ test("only authenticated admins can send the fixed message for a user ID", async
     headers: { "Content-Type": "application/json", ...(auth && { Authorization: "Bearer " + auth }) },
   });
   const valid = { confirm: "SEND", expectedEmail: to };
+  const check = (body, auth = token) => fetch(base + "/users/welcome-email/check", {
+    method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", ...(auth && { Authorization: "Bearer " + auth }) },
+  });
+  assert.equal((await check({}, null)).status, 401);
+  assert.equal((await check({ to })).status, 422);
   assert.equal((await post(id, valid, null)).status, 401);
   assert.equal((await post("malformed", valid)).status, 422);
   for (const input of [{}, { to }, { confirm: "NO" }, { text: "Other" }, { subject: "Other" }]) {
@@ -172,6 +259,13 @@ test("MongoDB and Express coordinate background and manual delivery", {
   const states = db.collection("admin_welcome_emails");
   const base = await startApi(t);
   const { token } = await login({ email: adminEnv.email, password: adminEnv.password });
+  const checked = await fetch(base + "/users/welcome-email/check", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({}),
+  });
+  assert.deepEqual(await checked.json(), { verified: true });
+  assert.equal(messages.length, 0);
+  assert.equal(await states.countDocuments(), 0);
   const manual = (user, expectedEmail = user.email) => fetch(`${base}/users/${user._id}/welcome-email`, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
     body: JSON.stringify({ confirm: "SEND", expectedEmail }),
@@ -234,9 +328,15 @@ test("MongoDB and Express coordinate background and manual delivery", {
 
   const rejected = await manual(reject);
   assert.equal(rejected.status, 502);
-  assert.doesNotMatch(await rejected.text(), /Private provider/);
+  const receipt = await rejected.json();
+  assert.equal(receipt.mailIssue, "unconfirmed");
+  assert.doesNotMatch(JSON.stringify(receipt), /Private provider/);
   const failed = await states.findOne({ _id: reject._id });
   assert.ok(!failed.sentAt && failed.failedAt && failed.retryAt && !failed.lease);
+  assert.ok(failed.unconfirmedAt);
+  assert.equal((await manual(reject)).status, 409);
+  assert.equal(welcomeStatus(reject, failed, new Date()).status, "checking");
+  assert.equal(messages.length, 3);
 
   // A manual send also covers the current absence. A new activity after it
   // starts a new period and allows just one further automatic send.
