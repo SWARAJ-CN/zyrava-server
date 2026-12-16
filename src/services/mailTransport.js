@@ -14,9 +14,11 @@ const setupIssues = new Set([
   "direct_user", "direct_host", "direct_password", "direct_port",
 ]);
 const knownIssues = new Set([
-  "relay_config", "relay_auth", "relay_missing", "smtp_config", "smtp_connect", "smtp_tls",
+  "relay_config", "relay_auth", "relay_missing", "relay_outdated", "relay_payload", "relay_unavailable",
+  "smtp_config", "smtp_connect", "smtp_tls",
   "smtp_auth", "smtp_recipient", "smtp_rejected", "smtp_busy", "render_smtp", "unconfirmed",
 ]);
+export const mailIssueCodes = Object.freeze([...setupIssues, ...knownIssues]);
 
 export class MailDeliveryError extends AppError {
   constructor(issue) {
@@ -47,9 +49,12 @@ function relayMailer(secret, purpose) {
   const reset = purpose === "password-reset";
   const domain = reset ? "zyrava-password-reset-v1\n" : "zyrava-welcome-v1\n";
   return async ({ mail, to, deliveryId, verifyOnly }) => {
-    const body = JSON.stringify(verifyOnly ? { issuedAt: Date.now(), deliveryId, verifyOnly: true } : {
-      issuedAt: Date.now(), deliveryId, to, subject: mail.subject, text: mail.text, html: mail.html,
-      ...(reset ? { purpose } : { unsubscribe: mail.headers["List-Unsubscribe"] }),
+    const body = JSON.stringify({
+      issuedAt: Date.now(), deliveryId, ...(reset && { purpose }),
+      ...(verifyOnly ? { verifyOnly: true } : {
+        to, subject: mail.subject, text: mail.text, html: mail.html,
+        ...(!reset && { unsubscribe: mail.headers["List-Unsubscribe"] }),
+      }),
     });
     const signature = createHmac("sha256", secret).update(domain).update(body).digest("hex");
     const response = await fetch(relayUrl, {
@@ -59,6 +64,8 @@ function relayMailer(secret, purpose) {
         ...(reset && { "X-Zyrava-Purpose": purpose }),
       },
       body,
+    }).catch(() => {
+      throw new MailDeliveryError(reset ? "relay_unavailable" : "unconfirmed");
     });
     if ([301, 302, 303, 307, 308, 404, 405].includes(response.status)) {
       throw new MailDeliveryError("relay_missing");
@@ -66,11 +73,18 @@ function relayMailer(secret, purpose) {
     const result = await response.json().catch(() => null);
     const confirmed = verifyOnly ? result?.verified : result?.accepted;
     if (!response.ok || confirmed !== true || result.deliveryId !== deliveryId) {
+      // Welcome-only deployments authenticate every request as welcome mail.
+      // Never retry a reset using the welcome signature or a second transport.
+      if (reset && response.status === 401 && result?.issue === "relay_auth" &&
+          !response.headers.has("X-Zyrava-Mail-Version")) {
+        throw new MailDeliveryError("relay_outdated");
+      }
+      if (result?.issue === "payload" || result?.issue === "size") throw new MailDeliveryError("relay_payload");
       throw new MailDeliveryError(result?.issue ?? (
         [401, 403].includes(response.status) ? "relay_auth" : "unconfirmed"
       ));
     }
-    if (reset) return { sender: validAddress(result.sender) };
+    if (reset && !verifyOnly) return { sender: validAddress(result.sender) };
   };
 }
 
@@ -80,7 +94,7 @@ export function mailTransport(settings, purpose) {
   const secret = settings.ADMIN_WELCOME_RELAY_SECRET?.trim();
   if (secret) {
     if (secret.length < 32) return { issue: "relay_key_short" };
-    return { deliver: relayMailer(secret, purpose) };
+    return { channel: "relay", deliver: relayMailer(secret, purpose) };
   }
   const sender = validAddress(settings.SMTP_USER);
   const port = Number(String(settings.SMTP_PORT ?? "").trim() || 587);
@@ -107,5 +121,5 @@ export function mailTransport(settings, purpose) {
     if (!result.accepted?.length) throw Object.assign(new Error("Email was not accepted."), { command: "RCPT TO" });
     if (purpose === "password-reset") return { sender };
   };
-  return { deliver };
+  return { channel: "smtp", deliver };
 }

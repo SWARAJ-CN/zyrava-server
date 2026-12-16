@@ -13,6 +13,8 @@ const schema = new mongoose.Schema({
   grantHash: { type: String, select: false },
   attempts: { type: Number, default: 0 },
   delivery: { type: String, enum: ["sending", "sent", "failed"], default: "sending" },
+  deliveryChannel: { type: String, enum: ["smtp", "relay"] },
+  deliveryIssue: String,
   sender: String,
   status: {
     type: String,

@@ -20,7 +20,7 @@ const { connectDb, database, disconnectDb } = await import("../src/config/db.js"
 const { login } = await import("../src/admin/services/authService.js");
 const { mailTransport } = await import("../src/services/mailTransport.js");
 const { completeResetSchema, verifyResetSchema, requestResetSchema } = await import("../src/validators/auth.js");
-const { requestPasswordReset } = await import("../src/services/passwordReset.js");
+const { requestPasswordReset, verifyResetEmailConnection } = await import("../src/services/passwordReset.js");
 
 const email = "listener@example.test";
 const original = "InitialPassword8";
@@ -64,14 +64,64 @@ test("password mail uses the existing relay with an independent signature and no
   assert.deepEqual(await deliver({ to: email, deliveryId, mail: { text: "test", html: "<p>test</p>", subject: "test" } }), { sender });
 });
 
+test("the reset connection check signs the reset purpose without sending a code", async t => {
+  const secret = randomUUID();
+  process.env.ADMIN_WELCOME_RELAY_SECRET = secret;
+  t.after(() => { process.env.ADMIN_WELCOME_RELAY_SECRET = ""; });
+  const check = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://zyrava-admin.vercel.app/api/welcome-email");
+    assert.equal(init.headers["X-Zyrava-Purpose"], "password-reset");
+    assert.equal(init.headers["X-Zyrava-Signature"], createHmac("sha256", secret)
+      .update("zyrava-password-reset-v1\n").update(init.body).digest("hex"));
+    const body = JSON.parse(init.body);
+    assert.deepEqual(Object.keys(body).sort(), ["deliveryId", "issuedAt", "purpose", "verifyOnly"]);
+    assert.equal(body.verifyOnly, true);
+    assert.equal(body.purpose, "password-reset");
+    return Response.json({ verified: true, deliveryId: body.deliveryId });
+  });
+  assert.deepEqual(await verifyResetEmailConnection(), { verified: true, channel: "relay" });
+  assert.equal(check.mock.callCount(), 1);
+});
+
+test("reset delivery identifies an old relay and never retries under a different signature or transport", async t => {
+  const { deliver } = mailTransport({ ADMIN_WELCOME_RELAY_SECRET: randomUUID() }, "password-reset");
+  t.mock.method(nodemailer, "createTransport", () => assert.fail("unexpected SMTP fallback"));
+  for (const [response, issue] of [
+    [Response.json({ issue: "relay_auth" }, { status: 401 }), "relay_outdated"],
+    [Response.json({ issue: "relay_auth" }, { status: 401, headers: { "X-Zyrava-Mail-Version": "2" } }), "relay_auth"],
+    [Response.json({ issue: "payload" }, { status: 400 }), "relay_payload"],
+    [Response.json({ issue: "private diagnostics" }, { status: 502 }), "unconfirmed"],
+    [Response.json({ verified: true, deliveryId: randomUUID() }), "unconfirmed"],
+    [null, "relay_unavailable"],
+  ]) {
+    const call = t.mock.method(globalThis, "fetch", async () => {
+      if (!response) throw new Error("private diagnostics");
+      return response;
+    });
+    await assert.rejects(deliver({ deliveryId: randomUUID(), verifyOnly: true }), error =>
+      error.status === 502 && error.issue === issue && !error.message.includes("private diagnostics"));
+    assert.equal(call.mock.callCount(), 1);
+    call.mock.restore();
+  }
+});
+
 test("forgot-password API, session revocation and admin audit", {
   skip: !port && "Set TEST_MONGO_PORT to run against a local mongod",
 }, async t => {
   assert.match(port, /^\d+$/);
   const inbox = [];
+  let checks = 0;
+  let connectionError;
   t.mock.method(nodemailer, "createTransport", () => ({
+    async verify() {
+      checks++;
+      if (connectionError) throw connectionError;
+      return true;
+    },
     async sendMail(mail) {
-      if (mail.to === "failure@example.test") throw new Error("private provider diagnostics");
+      if (mail.to === "failure@example.test") {
+        throw Object.assign(new Error("private provider diagnostics"), { command: "RCPT TO", responseCode: 550 });
+      }
       inbox.push(mail);
       return { accepted: [mail.to] };
     },
@@ -115,6 +165,41 @@ test("forgot-password API, session revocation and admin audit", {
   const access = token => fetch(base + "/auth/me", { headers: { Authorization: "Bearer " + token } });
   const account = await register(email);
   const user = await db.collection("users").findOne({ email });
+
+  await t.test("only admins can check reset delivery, with no mail sent or reset created", async () => {
+    const check = (body = {}, auth = admin) => fetch(base + "/admin/otp-requests/check", {
+      method: "POST", headers: { "Content-Type": "application/json", ...(auth && { Authorization: "Bearer " + auth }) },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await check({}, null)).status, 401);
+    assert.equal((await check({}, account.accessToken)).status, 401);
+    assert.equal((await check({ email })).status, 422);
+    assert.equal(checks, 0);
+    const result = await check();
+    assert.match(result.headers.get("cache-control"), /no-store/);
+    assert.deepEqual(await result.json(), { verified: true, channel: "smtp" });
+    connectionError = Object.assign(new Error("private provider diagnostics"), { code: "EAUTH" });
+    const failure = await check();
+    assert.equal(failure.status, 502);
+    const detail = await failure.json();
+    assert.equal(detail.mailIssue, "smtp_auth");
+    assert.ok(!JSON.stringify(detail).includes("private provider diagnostics"));
+    connectionError = undefined;
+    const pass = process.env.SMTP_PASSWORD;
+    try {
+      process.env.SMTP_PASSWORD = "";
+      const missing = await check();
+      assert.equal(missing.status, 503);
+      assert.equal((await missing.json()).mailIssue, "direct_password");
+    } finally {
+      process.env.SMTP_PASSWORD = pass;
+    }
+    assert.equal((await check()).status, 200);
+    assert.equal((await check()).status, 429);
+    assert.equal(checks, 3);
+    assert.equal(inbox.length, 0);
+    assert.equal(await requests.countDocuments(), 0);
+  });
 
   await t.test("CSRF, empty accounts, Google-only accounts and cooldowns", async () => {
     for (const step of ["request", "verify", "complete"]) {
@@ -173,6 +258,8 @@ test("forgot-password API, session revocation and admin audit", {
     assert.equal(item.user.email, email);
     assert.equal(item.user.name, "Sam");
     assert.equal(item.sender, sender);
+    assert.equal(item.deliveryChannel, "smtp");
+    assert.equal(item.deliveryIssue, undefined);
     assert.equal(item.status, "verified");
     assert.ok(mail.text.includes(item.reference));
     for (const secret of [id, grant.resetToken, row.codeHash, active.grantHash, row._id, "passwordHash", "authVersion"]) {
@@ -242,7 +329,17 @@ test("forgot-password API, session revocation and admin audit", {
     await issue("failure@example.test");
     const data = await (await history("?status=failed")).json();
     assert.deepEqual(data.items.map(row => row.failure).sort(), ["account", "attempts", "delivery"]);
+    const failed = data.items.find(row => row.failure === "delivery");
+    assert.equal(failed.deliveryIssue, "smtp_recipient");
+    assert.equal(failed.deliveryChannel, "smtp");
+    const record = await requests.findOne({ email: "failure@example.test" });
+    assert.equal(record.codeHash, undefined);
+    assert(!JSON.stringify(record).includes("provider diagnostics"));
     assert(!JSON.stringify(data).includes("provider diagnostics"));
+    await requests.updateOne({ _id: record._id }, { $set: { deliveryIssue: "private diagnostics", deliveryChannel: "unknown" } });
+    const older = (await (await history("?q=failure")).json()).items[0];
+    assert.equal(older.deliveryIssue, undefined);
+    assert.equal(older.deliveryChannel, undefined);
     assert.equal((await history("?status=invalid")).status, 422);
   });
 });

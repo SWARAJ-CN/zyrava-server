@@ -8,7 +8,7 @@ import { AppError } from "../utils/http.js";
 import { hashToken } from "../utils/tokens.js";
 import { replaceForgottenPassword } from "./authService.js";
 import { endPreviousSessions } from "./sessionDevices.js";
-import { mailTransport } from "./mailTransport.js";
+import { deliveryFailure, MailDeliveryError, mailTransport } from "./mailTransport.js";
 
 const { codeMinutes, grantMinutes, maxAttempts, resendSeconds, emailsPerHour } = resetPolicy;
 const token = () => randomBytes(32).toString("base64url");
@@ -39,9 +39,11 @@ async function deliverCode(deliver, id, to, code) {
   let receipt;
   try {
     receipt = await deliver({ to, deliveryId: randomUUID(), mail: resetMail(code, id.slice(0, 8).toUpperCase()) });
-  } catch {
+  } catch (error) {
+    // Store only a known category. SMTP messages can contain recipient details.
+    const { issue } = deliveryFailure(error);
     await PasswordReset.updateOne({ _id: id, status: "pending" }, {
-      $set: { delivery: "failed", status: "failed", failure: "delivery", finishedAt: new Date() },
+      $set: { delivery: "failed", deliveryIssue: issue, status: "failed", failure: "delivery", finishedAt: new Date() },
       $unset: { codeHash: 1 },
     });
     return;
@@ -51,7 +53,7 @@ async function deliverCode(deliver, id, to, code) {
   });
 }
 
-async function prepareCode(email, id, deliver) {
+async function prepareCode(email, id, { deliver, channel }) {
   const user = await User.findOne({ email, passwordHash: mongoose.trusted({ $type: "string" }) })
     .select("name email authVersion").lean();
   if (!user) return;
@@ -74,6 +76,7 @@ async function prepareCode(email, id, deliver) {
   try {
     await PasswordReset.create({
       _id: id, user: user._id, name: user.name, email: user.email, authVersion: user.authVersion ?? 0,
+      deliveryChannel: channel,
       createdAt: now, expiresAt: new Date(+now + codeMinutes * 60_000), codeHash: codeKey(id, code),
     });
   } catch (error) {
@@ -87,12 +90,24 @@ async function prepareCode(email, id, deliver) {
   });
 }
 
+// Admin-only. Check the same signature and SMTP account without issuing a code.
+export async function verifyResetEmailConnection() {
+  const { deliver, channel, issue } = mailTransport(process.env, "password-reset");
+  if (!deliver) throw new MailDeliveryError(issue);
+  try {
+    await deliver({ verifyOnly: true, deliveryId: randomUUID() });
+    return { verified: true, channel };
+  } catch (error) {
+    throw deliveryFailure(error);
+  }
+}
+
 export async function requestPasswordReset(email) {
-  const { deliver } = mailTransport(process.env, "password-reset");
-  if (!deliver) throw new AppError(503, "Password reset email is unavailable.");
+  const transport = mailTransport(process.env, "password-reset");
+  if (!transport.deliver) throw new AppError(503, "Password reset email is unavailable.");
   const requestId = token();
   // Give unknown and social-only accounts the same acknowledgement and timing.
-  await Promise.all([prepareCode(email, requestKey(requestId), deliver), delay(300)]);
+  await Promise.all([prepareCode(email, requestKey(requestId), transport), delay(300)]);
   return { requestId, expiresIn: codeMinutes * 60, retryAfter: resendSeconds, maxAttempts };
 }
 

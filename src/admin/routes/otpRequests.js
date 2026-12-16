@@ -3,8 +3,11 @@ import { z } from "zod";
 import { resetPolicy } from "../../config/passwordReset.js";
 import { validate } from "../../middleware/validate.js";
 import { PasswordReset } from "../../models/PasswordReset.js";
+import { mailIssueCodes } from "../../services/mailTransport.js";
+import { verifyResetEmailConnection } from "../../services/passwordReset.js";
 import { asyncHandler } from "../lib/async.js";
 import { escapeRegex } from "../lib/collections.js";
+import { mailConnectionCheck } from "../lib/mail.js";
 
 const schema = z.object({
   query: z.object({
@@ -16,6 +19,8 @@ const schema = z.object({
 });
 
 export const otpRequestRoutes = Router();
+
+otpRequestRoutes.post("/check", mailConnectionCheck(verifyResetEmailConnection));
 
 otpRequestRoutes.get("/", validate(schema), asyncHandler(async (req, res) => {
   const { page, limit, q, status } = req.valid.query;
@@ -31,6 +36,8 @@ otpRequestRoutes.get("/", validate(schema), asyncHandler(async (req, res) => {
       user: { id: { $toString: "$user" }, email: "$email", name: "$name" },
       createdAt: 1, sentAt: 1, verifiedAt: 1, finishedAt: 1, expiresAt: 1,
       sender: 1, delivery: 1, attempts: 1, failure: 1,
+      deliveryChannel: { $cond: [{ $in: ["$deliveryChannel", ["smtp", "relay"]] }, "$deliveryChannel", "$$REMOVE"] },
+      deliveryIssue: { $cond: [{ $in: ["$deliveryIssue", mailIssueCodes] }, "$deliveryIssue", "$$REMOVE"] },
       status: { $switch: {
         branches: [
           { case: { $and: [{ $in: ["$status", ["pending", "verified", "saving"]] }, { $lte: ["$expiresAt", now] }] }, then: "expired" },
