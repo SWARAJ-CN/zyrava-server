@@ -25,6 +25,7 @@ export const adminEnv = {
   jwtSecret,
   sessionHours: number("ADMIN_SESSION_HOURS", 12),
   allowDelete: bool("ADMIN_ALLOW_DELETE", true),
+  welcomeEmailAuto: bool("ADMIN_WELCOME_EMAIL_AUTO", process.env.NODE_ENV === "production"),
   cacheTtlMs: number("ADMIN_CACHE_TTL_MS", 5_000),
   apiUrl: (process.env.ZYRAVA_API_URL ?? "https://zyrava-server.onrender.com").replace(/\/$/, ""),
 };

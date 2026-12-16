@@ -1,6 +1,7 @@
 import { stopScanner } from "./moderation/media.js";
 import { startReputationUpdates } from "./moderation/reputation.js";
 import { startPushWorker } from "./services/pushService.js";
+import { startWelcomeEmailWorker } from "./admin/services/welcomeEmailService.js";
 import { createServer } from "node:http";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
@@ -16,6 +17,7 @@ async function start() {
   // the same port, the Socket.IO endpoint the community live-updates.
   const stopReputationUpdates = startReputationUpdates();
   const stopPushWorker = startPushWorker();
+  const stopWelcomeEmails = startWelcomeEmailWorker();
   const server = createServer(app);
   const io = attachRealtime(server);
   let cleaningMedia = false;
@@ -40,10 +42,12 @@ async function start() {
     stopReputationUpdates();
     stopScanner();
     stopPushWorker();
+    const finishingEmails = stopWelcomeEmails();
     clearInterval(mediaTimer);
     server.close(async () => {
       // Last, so the websocket only goes away once HTTP has stopped accepting.
       io.close();
+      await finishingEmails;
       await disconnectDb();
       process.exit(0);
     });

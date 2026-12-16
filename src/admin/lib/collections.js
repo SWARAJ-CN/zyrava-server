@@ -11,6 +11,7 @@ export const COLLECTIONS = Object.freeze({
   playlists: "playlists",
   historyEvents: "history_events",
   knownSongs: "known_songs",
+  welcomeEmails: "admin_welcome_emails",
 });
 
 export const users = () => database().collection(COLLECTIONS.users);
@@ -20,6 +21,7 @@ export const likedSongs = () => database().collection(COLLECTIONS.likedSongs);
 export const playlists = () => database().collection(COLLECTIONS.playlists);
 export const historyEvents = () => database().collection(COLLECTIONS.historyEvents);
 export const knownSongs = () => database().collection(COLLECTIONS.knownSongs);
+export const welcomeEmails = () => database().collection(COLLECTIONS.welcomeEmails);
 
 const ID_PATTERN = /^[a-f\d]{24}$/i;
 

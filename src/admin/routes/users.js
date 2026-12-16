@@ -1,10 +1,13 @@
 import { z } from "zod";
+import rateLimit from "express-rate-limit";
+import { emailField } from "../../validators/auth.js";
 import { validate } from "../../middleware/validate.js";
 import { readPaymentHistory } from "../../services/paymentHistoryService.js";
 import { Router } from "express";
 import { asyncHandler } from "../lib/async.js";
 import { requireDeleteEnabled } from "../lib/guards.js";
 import * as usersService from "../services/usersService.js";
+import { sendWelcomeEmail } from "../services/welcomeEmailService.js";
 
 export const usersRoutes = Router();
 
@@ -27,6 +30,25 @@ usersRoutes.get(
   "/:id",
   asyncHandler(async (req, res) => {
     res.json(await usersService.getUser(req.params.id));
+  }),
+);
+
+usersRoutes.post(
+  "/:id/welcome-email",
+  rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { error: "Please wait before sending more emails." },
+  }),
+  validate(z.object({
+    params: z.object({ id: z.string().regex(/^[a-f0-9]{24}$/i) }).strict(),
+    body: z.object({ confirm: z.literal("SEND"), expectedEmail: emailField }).strict(),
+    query: z.object({}).strict(),
+  })),
+  asyncHandler(async (req, res) => {
+    res.json(await sendWelcomeEmail(req.valid.params.id, req.valid.body.expectedEmail));
   }),
 );
 

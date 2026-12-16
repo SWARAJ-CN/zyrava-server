@@ -11,55 +11,17 @@ import {
   sessions,
   toObjectId,
   users,
+  welcomeEmails,
 } from "../lib/collections.js";
 import { AppError } from "../lib/async.js";
 import { clearCache } from "../lib/cache.js";
 import { lookupIp } from "../lib/geo.js";
 import { parseUserAgent } from "../lib/ua.js";
+import { userActivity } from "./userActivity.js";
+import { emailStates, welcomeSettings, welcomeStatus } from "./welcomeEmailService.js";
 
 const PLAYED = ["play", "complete", "deep"];
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function countMap(rows) {
-  return new Map(rows.map((row) => [String(row._id), row.count]));
-}
-
-async function countsByUser(collection, userIds) {
-  if (!userIds.length) return new Map();
-  const rows = await collection
-    .aggregate([
-      { $match: { user: { $in: userIds } } },
-      { $group: { _id: "$user", count: { $sum: 1 } } },
-    ])
-    .toArray();
-  return countMap(rows);
-}
-
-async function latestSessions(userIds) {
-  if (!userIds.length) return new Map();
-  const now = new Date();
-  const rows = await sessions()
-    .aggregate([
-      { $match: { user: { $in: userIds } } },
-      { $sort: { updatedAt: -1, createdAt: -1 } },
-      {
-        $group: {
-          _id: "$user",
-          ip: { $first: "$ip" },
-          userAgent: { $first: "$userAgent" },
-          lastActiveAt: { $first: { $ifNull: ["$updatedAt", "$createdAt"] } },
-          remember: { $first: "$remember" },
-          active: {
-            $max: {
-              $cond: [{ $gt: ["$expiresAt", now] }, 1, 0],
-            },
-          },
-        },
-      },
-    ])
-    .toArray();
-  return new Map(rows.map((row) => [String(row._id), row]));
-}
 
 function songSnapshot(song) {
   if (!song) return null;
@@ -136,46 +98,26 @@ export async function listUsers({ page = 1, limit = 20, q = "", sort = "newest",
     .toArray();
 
   const ids = rows.map((row) => row._id);
-  const [likes, playlistsByUser, events, sessionTotals, latest] = await Promise.all([
-    countsByUser(likedSongs(), ids),
-    countsByUser(playlists(), ids),
-    countsByUser(historyEvents(), ids),
-    countsByUser(sessions(), ids),
-    latestSessions(ids),
-  ]);
-
-  const activeRows =
-    ids.length === 0
-      ? []
-      : await sessions()
-          .aggregate([
-            { $match: { user: { $in: ids }, expiresAt: { $gt: new Date() } } },
-            { $group: { _id: "$user", count: { $sum: 1 } } },
-          ])
-          .toArray();
-  const activeMap = countMap(activeRows);
-
+  const now = new Date();
+  const [activity, states] = await Promise.all([userActivity(rows, now), emailStates(ids)]);
   const items = rows.map((user) => {
-    const session = latest.get(String(user._id));
-    const location = lookupIp(session?.ip);
-    const device = parseUserAgent(session?.userAgent);
+    const id = String(user._id);
+    const { ip, userAgent, ...stats } = activity.get(id);
+    const location = lookupIp(ip);
+    const device = parseUserAgent(userAgent);
     return {
       ...publicUser(user),
-      sessionCount: sessionTotals.get(String(user._id)) ?? 0,
-      activeSessions: activeMap.get(String(user._id)) ?? 0,
-      likedCount: likes.get(String(user._id)) ?? 0,
-      playlistCount: playlistsByUser.get(String(user._id)) ?? 0,
-      eventCount: events.get(String(user._id)) ?? 0,
+      ...stats,
+      welcomeEmail: welcomeStatus(user, states.get(id), now),
       lastIp: location.ip,
       location,
       device: device.device,
       browser: device.browser,
       os: device.os,
-      lastSeenAt: session?.lastActiveAt ?? null,
     };
   });
 
-  return { items, total, page: currentPage, pages, limit: safeLimit };
+  return { items, total, page: currentPage, pages, limit: safeLimit, welcomeEmail: welcomeSettings() };
 }
 
 export async function getUser(id) {
@@ -406,6 +348,7 @@ export async function deleteUser(id, confirm) {
     ListenerFeedback.deleteMany({ user: uid }),
     LinkSearch.deleteMany({ user: uid }),
     PushDevice.deleteMany({ user: uid }),
+    welcomeEmails().deleteOne({ _id: uid }),
   ]);
 
   const removedUser = await users().deleteOne({ _id: uid });

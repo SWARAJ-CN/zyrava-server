@@ -12,6 +12,7 @@ import { globalLimiter } from "./middleware/rateLimit.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { AppError, asyncHandler } from "./utils/http.js";
 import { receiveWebhook } from "./services/customizationPaymentService.js";
+import { welcomeUnsubscribe } from "./admin/routes/welcomeUnsubscribe.js";
 
 export const app = express();
 
@@ -31,6 +32,12 @@ app.use(
     contentSecurityPolicy: false,
   })
 );
+
+// Signed email preferences use a same-origin HTML form or a mail client's
+// one-click POST. Neither goes through the SPA's cross-origin API.
+app.route("/api/admin/welcome-back/unsubscribe/:token")
+  .get(globalLimiter, welcomeUnsubscribe)
+  .post(globalLimiter, welcomeUnsubscribe);
 
 // Razorpay WebView redirect: acknowledgement only. It never marks a payment paid.
 // The mobile app checks its own purchase through the authenticated /payments/check API.
