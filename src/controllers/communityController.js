@@ -15,6 +15,17 @@ export const summary = asyncHandler(async (req, res) => {
   res.json(await community.summary(req.userId));
 });
 
+// One authenticated read on connect instead of three separate handshakes
+// with the API. Keep the individual reads available to existing clients.
+export const inbox = asyncHandler(async (req, res) => {
+  const [conversations, requests, summary] = await Promise.all([
+    community.listConversations(req.userId),
+    community.listRequests(req.userId),
+    community.summary(req.userId),
+  ]);
+  res.json({ conversations, requests, summary });
+});
+
 export const people = asyncHandler(async (req, res) => {
   res.json({ people: await community.listPeople(req.userId, req.valid.query.q) });
 });

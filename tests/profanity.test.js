@@ -33,9 +33,20 @@ test("abusive messages are blocked in each configured language", () => {
 
 test("every configured word and multi-word expression can be matched", () => {
   for (const [lang, list] of Object.entries(termsByLanguage)) {
+    assert.ok(!list.includes(","), "Use spaces between dictionary entries in " + lang);
     for (const term of list.trim().split(/\s+/u)) {
       assert.ok(containsProfanity(term.replaceAll("-", " ")), lang + " " + term);
     }
+  }
+});
+
+test("regional phrases and variants remain distinct from names and ordinary chat", () => {
+  for (const text of ["poda myra", "thayolippani", "nayinte mone", "തായോളിത്തരം", "നായിന്റെ മോൻ", "fk you"]) {
+    assert.equal(classifyText(text), "abuse", text);
+  }
+  for (const text of ["Hi Myra", "Myra's playlist", "poor audio quality", "gay and lesbian artists",
+    "mone veetil vaa", "മോൻ പാട്ട് കേൾക്കുന്നു", "condom education"]) {
+    assert.equal(classifyText(text), null, text);
   }
 });
 

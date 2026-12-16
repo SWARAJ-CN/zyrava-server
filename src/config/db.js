@@ -9,6 +9,7 @@ import { Customization } from "../models/Customization.js";
 import { User } from "../models/User.js";
 import { AdminSession } from "../models/AdminSession.js";
 import { Session } from "../models/Session.js";
+import { PasswordReset } from "../models/PasswordReset.js";
 import { LikedSong } from "../models/LikedSong.js";
 import { Playlist } from "../models/Playlist.js";
 import { HistoryEvent } from "../models/historyEvent.js";
@@ -60,6 +61,7 @@ export async function connectDb() {
       CustomizationPurchase.init(),
       PaymentSettings.init(),
       Session.init(),
+      PasswordReset.init(),
       AdminSession.init(),
       LikedSong.init(),
       Playlist.init(),

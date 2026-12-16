@@ -1,14 +1,29 @@
 import { createHmac, randomBytes } from "node:crypto";
 import rateLimit from "express-rate-limit";
+import { readSessionIp } from "../utils/sessionIp.js";
+import { verifyAccessToken } from "../utils/tokens.js";
+import { resetPolicy } from "../config/passwordReset.js";
 
 const message = (error) => ({ error });
 
-/**
- * Free-tier sizing: the API only serves auth, so these ceilings are generous
- * for a person and hostile to a script. A single Render instance keeps the
- * store in memory; if you ever scale out, swap in a Redis store.
- */
+// Many signed-in listeners can arrive from a single proxy or shared network.
+// Only a verified access token can select a listener's chat budget. The route
+// still checks the live session, membership, upload ownership and its own limits.
+function requestBudget(req) {
+  if (req.path.startsWith("/api/media/") || req.path.startsWith("/api/community/")) {
+    const header = req.get("authorization") ?? "";
+    if (header.startsWith("Bearer ") && header.length < 2048) {
+      try {
+        const claims = verifyAccessToken(header.slice(7));
+        if (claims.typ === "access" && /^[a-f0-9]{24}$/i.test(claims.sub)) return "chat:" + claims.sub;
+      } catch { /* Invalid credentials share the ordinary network limit. */ }
+    }
+  }
+  return readSessionIp(req);
+}
+
 export const globalLimiter = rateLimit({
+  keyGenerator: requestBudget,
   windowMs: 60 * 1000,
   limit: 240,
   standardHeaders: "draft-7",
@@ -49,6 +64,20 @@ export const refreshLimiter = rateLimit({
   legacyHeaders: false,
   message: message("Too many session refreshes. Sign in again."),
 });
+
+// Separate from ordinary sign-in. Unknown and social-only addresses consume
+// the same budget as password accounts, without storing an email in memory.
+const resetKey = randomBytes(32);
+const resetAddress = (req) => createHmac("sha256", resetKey).update(req.valid.body.email).digest("hex");
+const resetLimiter = (keyGenerator, windowMs, limit) => rateLimit({
+  keyGenerator, windowMs, limit, legacyHeaders: false, standardHeaders: "draft-7",
+  message: message("Please wait before trying again."),
+});
+export const resetNetworkLimiter = resetLimiter(req => readSessionIp(req), 15 * 60_000, 40);
+export const resetEmailLimiters = [
+  resetLimiter(resetAddress, resetPolicy.resendSeconds * 1000, 1),
+  resetLimiter(resetAddress, 60 * 60_000, resetPolicy.emailsPerHour),
+];
 
 /** Account creation is cheap to spam, so it gets its own hourly ceiling. */
 export const registerLimiter = rateLimit({

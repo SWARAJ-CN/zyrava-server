@@ -2,10 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import express from "express";
-import jwt from "jsonwebtoken";
+import { adminSession } from "./helpers/adminSession.js";
 import { PaymentSettings } from "../src/models/PaymentSettings.js";
 import { env } from "../src/config/env.js";
-import { adminEnv } from "../src/admin/env.js";
 import { requireAdmin } from "../src/admin/middleware/auth.js";
 import {
   paymentsRoutes,
@@ -140,11 +139,7 @@ test("invalid new Razorpay credentials leave the price and active key unchanged"
 });
 test("only admin tokens can view or edit settings; responses contain no secrets", async (t) => {
   fixture(t);
-  const old = adminEnv.configured;
-  adminEnv.configured = true;
-  t.after(() => {
-    adminEnv.configured = old;
-  });
+  const token = await adminSession(t);
   const app = express();
   app.use(express.json());
   app.use("/payments", requireAdmin, paymentsRoutes);
@@ -165,11 +160,6 @@ test("only admin tokens can view or edit settings; responses contain no secrets"
       })
     ).status,
     401,
-  );
-  const token = jwt.sign(
-    { typ: "admin-access", email: "admin@example.com" },
-    adminEnv.jwtSecret,
-    { issuer: "zyrava-admin", audience: "zyrava-admin-web", expiresIn: "1h" },
   );
   const headers = {
     Authorization: `Bearer ${token}`,

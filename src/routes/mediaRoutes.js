@@ -1,4 +1,4 @@
-import { completeChatCheck } from "../moderation/jobs.js";
+import { cancelChatCheck, chatCheckProgress, completeChatCheck } from "../moderation/jobs.js";
 import { Router } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
@@ -91,12 +91,17 @@ mediaRoutes.post(
     if (row.usedBy)
       throw new AppError(409, "This upload has already been used.");
     const owner = req.userId;
-    const finish = () => media.finishUpload(owner, row._id);
+    const uploadId = String(row._id);
+    // A suspended tab can miss the short-lived queue result. The database
+    // approval is authoritative and was just checked for this sender/thread.
+    const completed = media.completedAttachment(row);
+    if (completed) return res.json({ attachment: completed });
+    const finish = () => media.finishUpload(owner, uploadId);
     const attachment =
       row.purpose === "chat"
-        ? await completeChatCheck(String(row._id), finish)
+        ? await completeChatCheck(uploadId, finish, owner)
         : await finish();
-    if (!attachment) return res.status(202).json({ scanning: true, retryAfterMs: 2000 });
+    if (!attachment) return res.status(202).json(chatCheckProgress(uploadId, owner));
     res.json({ attachment });
   }),
 );
@@ -105,6 +110,7 @@ mediaRoutes.post(
   discards,
   validate(reference),
   asyncHandler(async (req, res) => {
+    cancelChatCheck(req.valid.body.uploadId.toLowerCase(), req.userId);
     await media.discardUpload(req.userId, req.valid.body.uploadId);
     res.json({ ok: true });
   }),

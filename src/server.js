@@ -32,7 +32,8 @@ async function start() {
   const mediaTimer = setInterval(() => void cleanMedia(), 60 * 60 * 1000);
   mediaTimer.unref();
 
-  server.listen(env.port);
+  // Leave room for reconnects while the app accepts a burst of handshakes.
+  server.listen({ port: env.port, backlog: 2048 });
 
   // Keep idle keep-alive sockets shorter than the platform's proxy timeout.
   server.keepAliveTimeout = 65_000;

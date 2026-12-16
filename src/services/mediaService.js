@@ -68,10 +68,16 @@ export async function ownedUpload(owner, id) {
   return row;
 }
 
+export function completedAttachment(upload) {
+  if (upload.purpose === "chat" && !upload.chatApproved) return null;
+  return upload.attachment ?? null;
+}
+
 export async function finishUpload(owner, id) {
   configured();
   const upload = await ownedUpload(owner, id);
-  if (upload.attachment && (upload.purpose !== "chat" || upload.chatApproved)) return upload.attachment;
+  const completed = completedAttachment(upload);
+  if (completed) return completed;
   let resource;
   try { resource = await cloudinary.api.resource(upload.publicId, { ...mediaOptions(upload), agent: mediaAgent, timeout: 15000 }); }
   catch { throw new AppError(422, "The upload has not finished. Please try again."); }
@@ -90,7 +96,7 @@ export async function finishUpload(owner, id) {
   }
   const saved = await MediaUpload.findOneAndUpdate(
     { _id: id, owner, usedBy: null, expiresAt: mongoose.trusted({ $gt: new Date() }) },
-    { $set: { attachment, chatApproved: upload.purpose === "chat" } }, { new: true }
+    { $set: { attachment, chatApproved: upload.purpose === "chat" } }, { returnDocument: "after" }
   );
   if (!saved) throw new AppError(409, "This upload is no longer pending.");
   return saved.attachment;
@@ -101,14 +107,14 @@ export async function claimUpload(owner, id, purpose, usedBy, conversation) {
     ...(conversation ? { conversation } : {}),
     ...(purpose === "chat" ? { chatApproved: true } : {}),
     attachment: mongoose.trusted({ $ne: null }), expiresAt: mongoose.trusted({ $gt: new Date() }),
-  }, { $set: { usedBy: `${purpose}:${usedBy}` } }, { new: true });
+  }, { $set: { usedBy: `${purpose}:${usedBy}` } }, { returnDocument: "after" });
   if (!upload) throw new AppError(422, "This attachment is unavailable. Please upload it again.");
   return upload;
 }
 
 export async function discardUpload(owner, id) {
   // Claim deletion atomically; an attachment being sent cannot be deleted here.
-  const row = await MediaUpload.findOneAndUpdate({ _id: id, owner, usedBy: null }, { $set: { usedBy: "discarding" } }, { new: true });
+  const row = await MediaUpload.findOneAndUpdate({ _id: id, owner, usedBy: null }, { $set: { usedBy: "discarding" } }, { returnDocument: "after" });
   if (!row) return;
   try {
     await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), agent: mediaAgent, invalidate: true });
@@ -126,7 +132,7 @@ export async function cleanupUploads() {
   // uploads finishing late are also removed, never a published chat attachment.
   const rows = await MediaUpload.find({ usedBy: mongoose.trusted({ $in: [null, "discarded", "discarding", "cleaning"] }), expiresAt: mongoose.trusted({ $lt: new Date(Date.now() - 86400000) }) }).limit(100);
   for (const candidate of rows) {
-    const row = await MediaUpload.findOneAndUpdate({ _id: candidate._id, usedBy: candidate.usedBy }, { $set: { usedBy: "cleaning" } }, { new: true });
+    const row = await MediaUpload.findOneAndUpdate({ _id: candidate._id, usedBy: candidate.usedBy }, { $set: { usedBy: "cleaning" } }, { returnDocument: "after" });
     if (!row) continue;
     try {
       await cloudinary.uploader.destroy(row.publicId, { ...mediaOptions(row), agent: mediaAgent, invalidate: true });

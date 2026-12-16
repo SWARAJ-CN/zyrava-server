@@ -4,22 +4,30 @@ import { adminEnv } from "../env.js";
 import { users, welcomeEmails, toObjectId } from "../lib/collections.js";
 import { AppError } from "../lib/async.js";
 import { userActivity } from "./userActivity.js";
-import { createWelcomeMailer, deliveryFailure, validAddress, welcomePreview, WelcomeDeliveryError } from "./welcomeMail.js";
+import { welcomeMailerSetup, deliveryFailure, validAddress, welcomePreview, WelcomeDeliveryError } from "./welcomeMail.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAYS = 10;
 const INACTIVE_MS = DAYS * 24 * HOUR;
 const projection = { email: 1, createdAt: 1, lastLoginAt: 1, lastSeenAt: 1 };
-const deliver = createWelcomeMailer();
+const { deliver, issue: setupIssue } = welcomeMailerSetup();
 
 export function welcomeSettings() {
   const configured = Boolean(deliver && adminEnv.configured);
-  return { configured, automatic: configured && adminEnv.welcomeEmailAuto, days: DAYS, ...welcomePreview };
+  return {
+    configured, setupIssue: adminEnv.configured ? setupIssue ?? null : "admin_setup",
+    automatic: configured && adminEnv.welcomeEmailAuto, days: DAYS, ...welcomePreview,
+  };
+}
+
+function requireMailSetup() {
+  const settings = welcomeSettings();
+  if (!settings.configured) throw new WelcomeDeliveryError(settings.setupIssue);
 }
 
 export async function verifyWelcomeEmail() {
-  if (!welcomeSettings().configured) throw new AppError(503, "Email is not configured.");
+  requireMailSetup();
   try {
     await deliver({ verifyOnly: true, deliveryId: randomUUID() });
     return { verified: true };
@@ -136,7 +144,7 @@ async function sendTo(uid, expectedEmail, automaticSince = null) {
 
 export async function sendWelcomeEmail(id, expectedEmail) {
   const uid = toObjectId(id, "user id");
-  if (!welcomeSettings().configured) throw new AppError(503, "Email is not configured.");
+  requireMailSetup();
   const user = await users().findOne({ _id: uid }, { projection });
   if (!user) throw new AppError(404, "That account no longer exists.");
   const address = validAddress(user.email);

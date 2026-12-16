@@ -40,6 +40,10 @@ export function attachRealtime(httpServer) {
 
   setIo(io);
 
+  // Origin checks are already complete. Authentication uses Socket.IO auth
+  // and a live DB session, so no tab needs to retain the opening HTTP request.
+  io.engine.on("connection", connection => { connection.request = null; });
+
   /*
    * The access token lives in the SPA's memory only, so it arrives in the
    * handshake rather than a cookie — the same token the REST layer accepts,
@@ -49,6 +53,7 @@ export function attachRealtime(httpServer) {
     const token = String(socket.handshake.auth?.token ?? "");
     try {
       const claims = await validateAccessSession(token);
+      delete socket.handshake.auth.token;
       socket.data.userId = claims.sub;
       socket.data.sessionId = claims.sid;
       // Reject before joining rooms or adding/broadcasting presence.
@@ -77,7 +82,7 @@ export function attachRealtime(httpServer) {
     socket.join(userRoom(userId));
     registerRealtimeHandlers(socket);
 
-    void presenceSnapshot(socket).catch(() => {});
+    presenceSnapshot(socket);
 
     // A second tab opening is not the person coming online; only the first is.
     if (addSocket(userId, socket.id)) {
@@ -98,7 +103,7 @@ export function attachRealtime(httpServer) {
 async function announce(userId, lastSeenAt) {
   try {
     await markSeen(userId);
-    await presenceChanged(userId, lastSeenAt);
+    presenceChanged(userId, lastSeenAt);
   } catch {
     /* presence may be missed; a thread must never fail because of it */
   }

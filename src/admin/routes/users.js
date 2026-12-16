@@ -19,7 +19,7 @@ function welcomeResponse(action) {
     } catch (error) {
       if (!(error instanceof WelcomeDeliveryError)) throw error;
       // Only authenticated email endpoints receive the allowlisted issue code.
-      res.status(502).json({ error: error.message, mailIssue: error.issue });
+      res.status(error.status).json({ error: error.message, mailIssue: error.issue });
     }
   });
 }

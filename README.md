@@ -35,6 +35,10 @@ MongoDB can be local (`mongodb://127.0.0.1:27017/zyrava`) or Atlas.
 | GET    | `/api/auth/csrf`    | sets the CSRF cookie, returns the token      |
 | POST   | `/api/auth/register`| name?, email **or** phone, password, remember|
 | POST   | `/api/auth/login`   | identifier (email/phone), password, remember |
+| POST   | `/api/auth/forgot-password/request` | email |
+| POST   | `/api/auth/forgot-password/verify` | requestId, six-digit code as a string |
+| POST   | `/api/auth/forgot-password/complete` | requestId, resetToken, password |
+| GET    | `/api/admin/otp-requests` | Admin only. Supports page, limit, status and q |
 | POST   | `/api/auth/refresh` | rotates the refresh cookie, new access token |
 | POST   | `/api/auth/logout`  | revokes the session, clears the cookie       |
 | GET    | `/api/auth/me`      | requires `Authorization: Bearer <jwt>`       |
@@ -43,6 +47,18 @@ Every POST requires `X-CSRF-Token` matching the `zyrava_csrf` cookie. The
 access token is returned in JSON and kept in memory by the SPA; the refresh
 token lives in an httpOnly cookie (`/api/auth`, 7 days, or 30 with "remember
 me") and is rotated and hashed on every refresh.
+
+## Password recovery
+
+Only accounts with an email address and an existing Zyrava password receive a reset email. The request endpoint accepts a valid address with the same acknowledgement for missing and Google-only accounts. Registration and ordinary sign-in do not send codes.
+
+The web client keeps the request ID and verification grant in the open dialog. Codes expire in 10 minutes, allow five guesses and are replaced on resend. A correct code is consumed in exchange for a five-minute, single-use grant. Saving a password increments the account session version, then the client signs in through the existing login endpoint with its original **Remember me** choice. See `src/config/passwordReset.js` for the limits.
+
+The existing Nodemailer settings also deliver reset emails. For Render with the signed relay, deploy the updated admin Vercel function first, then the API and web client. Keep the current matching `ADMIN_WELCOME_RELAY_SECRET` and SMTP settings. No additional variables are required. Welcome-back opt-outs and automatic scheduling do not apply to user-requested password resets.
+
+MongoDB stores keyed digests and a 30-day delivery and outcome history in `password_reset_requests`. The admin API only returns the short email reference and audit fields. If `MONGO_INDEXES=off`, create the indexes declared in `src/models/PasswordReset.js`, including the unique pending-request index and the TTL index.
+
+Run `TEST_MONGO_PORT=27017 node --test tests/password-reset.test.js tests/password-auth.test.js tests/admin-welcome-email.test.js` with a local MongoDB instance to test the API using disposable databases and fake inboxes.
 
 ## Security decisions
 
@@ -295,7 +311,18 @@ The installer prefers Python 3.12. If the host has a different Python version, i
 
 For a fresh local checkout, `npm run dev` and `npm start` prepare the managed scanner if it is missing. The first setup needs network access for the packages and speech model. Later starts verify the cached files offline. You can also run `npm run moderation:setup` and `npm run moderation:check` explicitly. On other hosts, run those commands after `npm ci` during the build.
 
-The worker uses CPU and temporary disk for one attachment at a time. Provision memory for the Node app and one Python inference pass. A small hosting instance may need more memory.
+The worker uses CPU and temporary disk for one attachment at a time. `npm start` runs Node with memory-saving garbage collection settings to leave room for the scanner. Provision memory for the API and one Python inference pass together. Large videos, audio and peak traffic may require a larger instance.
+
+Device and visit location lookups read the bundled `geoip-lite` 2.0.3 tables in small pages. The database page cache is limited to 5 MiB. Other package versions or custom datasets use the package's standard reader, which can use more memory. Run `node --test tests/sign-in-location.test.js` when updating this dependency.
+
+### Busy chats
+
+- Signed-in clients load conversations, requests and unread counts together from `GET /api/community/inbox`. The individual read routes still work. Chat and media budgets follow the signed-in account. The API still validates the live session and conversation membership separately.
+- Socket.IO groups simultaneous joins into one visibility check. Large batches use a presence snapshot so clients can update all online indicators together. Private listeners are excluded. Only typing events can be sent from a socket.
+- An upload waits in a per-process queue for a safety check. Up to 2,048 jobs can be outstanding, with four per sender. Two metadata jobs share a single media decoder. At capacity the API returns HTTP 202 and the client polls the same upload ID after the suggested delay. Cancellation removes waiting work. Unapproved attachments cannot be sent.
+- The queue buffers bursts. A backlog of videos will take longer than the same number of small photos. Actual throughput depends on the host and the files being scanned. Run `node --test tests/chat-capacity.test.js tests/chat-queue.test.js` for the 1,100-listener simulations. Use `npm run moderation:check` for the separate offline scanner test.
+
+### What the checks cover
 
 - The [HaGeZi medium threat list](https://github.com/hagezi/dns-blocklists#tif) refreshes in the background every six hours. The app compares domain names and subdomains locally. It never visits a submitted link, expands redirects or sends the URL for analysis. A match is a risk signal. An unlisted URL has no safety guarantee. After 36 hours without an update, messages containing links wait for a user retry.
 - The server checks submitted text, captions, filenames and edits. It does not receive drafts for moderation. Keyword and code-pattern rules are limited, especially across languages. Messages remain plain text.

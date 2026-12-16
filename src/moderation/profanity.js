@@ -59,8 +59,12 @@ function isWord(token) {
 
 function exception(tokens, i) {
   const prev = tokens[i - 1]?.[0];
+  const next = tokens[i + 1]?.[0];
   switch (tokens[i][0]) {
-    case "myr": return [prev, tokens[i + 1]?.[0]].some(part => /^\d+$/u.test(part));
+    case "myr": return [prev, next].some(part => /^\d+$/u.test(part));
+    case "myra": return ["and", "hi", "hello", "dear", "with"].includes(prev)
+      || ["is", "was", "has", "s", "and"].includes(next);
+    case "poor": return ["sound", "signal", "audio", "connection", "network", "quality", "internet"].includes(next);
     case "maire": return ["le", "la", "un", "une", "du"].includes(prev);
     case "retard": return ["en", "de", "du"].includes(prev);
     case "laude": return prev === "cum";

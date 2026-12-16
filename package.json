@@ -10,7 +10,7 @@
     "predev": "node moderation/postinstall.js --if-missing",
     "dev": "node --watch src/server.js",
     "prestart": "node moderation/postinstall.js --if-missing",
-    "start": "node src/server.js",
+    "start": "node --optimize-for-size --max-semi-space-size=3 src/server.js",
     "check": "node --check src/server.js",
     "postinstall": "node moderation/postinstall.js",
     "moderation:check": ".moderation-venv/bin/python -I moderation/check.py",

@@ -19,6 +19,19 @@ const BCRYPT_ROUNDS = 10;
 /** A real hash so a missing account costs the same compare as a wrong password. */
 const DUMMY_HASH = bcrypt.hashSync("zyrava-invalid-password", BCRYPT_ROUNDS);
 
+// Only the account and address that received the email can be changed. The
+// version check makes even two independently verified grants single-use across
+// devices. Updating it with the password invalidates access and refresh tokens.
+export async function replaceForgottenPassword({ user, email, authVersion }, password) {
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const result = await User.updateOne({
+    _id: user, email,
+    passwordHash: mongoose.trusted({ $type: "string" }),
+    authVersion: authVersion || mongoose.trusted({ $in: [0, null] }),
+  }, { $set: { passwordHash }, $inc: { authVersion: 1 } });
+  return result.modifiedCount === 1;
+}
+
 function publicUser(user) {
   return {
     id: String(user._id),

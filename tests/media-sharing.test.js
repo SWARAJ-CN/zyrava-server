@@ -9,10 +9,20 @@ import { MediaUpload } from '../src/models/MediaUpload.js';
 import { Message } from '../src/models/Message.js';
 import { User } from '../src/models/User.js';
 import { Conversation } from '../src/models/Conversation.js';
-import { beginUpload, finishUpload, claimUpload, discardUpload, verifyMediaResource, attachmentView, MEDIA_LIMITS } from '../src/services/mediaService.js';
+import { beginUpload, completedAttachment, finishUpload, claimUpload, discardUpload, verifyMediaResource, attachmentView, MEDIA_LIMITS } from '../src/services/mediaService.js';
 import { sendMessage, listMessages } from '../src/services/communityService.js';
 import { sendMessageSchema } from '../src/validators/community.js';
 import { uploadSchema } from '../src/routes/mediaRoutes.js';
+
+test('resuming a chat upload after the queue cache expires requires persisted approval and an attachment', () => {
+  const attachment = { kind: 'video', id: 'example' };
+  assert.equal(completedAttachment({ purpose: 'chat', attachment }), null);
+  assert.equal(completedAttachment({ purpose: 'chat', attachment, chatApproved: false }), null);
+  assert.equal(completedAttachment({ purpose: 'chat', chatApproved: true }), null);
+  assert.equal(completedAttachment({ purpose: 'chat', attachment, chatApproved: true }), attachment);
+  assert.equal(completedAttachment({ purpose: 'avatar', attachment }), attachment);
+});
+
 cloudinary.config({ cloud_name: 'test-cloud', api_key: 'test-key', api_secret: 'test-secret' });
 const owner='000000000000000000000001', peer='000000000000000000000002', thread='000000000000000000000010', id='000000000000000000000100';
 const upload=()=>({_id:id,owner,conversation:thread,purpose:'chat',kind:'image',name:'photo.png',publicId:'zyrava/chat/test',usedBy:null,expiresAt:new Date(Date.now()+3600000),attachment:null});

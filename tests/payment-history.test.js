@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import jwt from "jsonwebtoken";
+import { adminSession } from "./helpers/adminSession.js";
 import { CustomizationPurchase } from "../src/models/CustomizationPurchase.js";
 import { readPaymentHistory } from "../src/services/paymentHistoryService.js";
 import { customizationRoutes } from "../src/routes/customizationRoutes.js";
 import { usersRoutes } from "../src/admin/routes/users.js";
 import { requireAdmin } from "../src/admin/middleware/auth.js";
-import { adminEnv } from "../src/admin/env.js";
 import { signAccessToken } from "../src/utils/tokens.js";
 import { database } from "./helpers/customizationDatabase.js";
 const a = "000000000000000000000001",
@@ -160,15 +159,7 @@ test("history paginates consistently and preserves the reason after recipient re
 
 test("user and admin history routes enforce ownership, authentication, masking and strict pagination", async (t) => {
   fixture(t);
-  const before = {
-    configured: adminEnv.configured,
-    jwtSecret: adminEnv.jwtSecret,
-  };
-  Object.assign(adminEnv, {
-    configured: true,
-    jwtSecret: "history-test-only-admin-secret",
-  });
-  t.after(() => Object.assign(adminEnv, before));
+  const token = await adminSession(t);
   const app = express();
   app.use(express.json());
   app.use("/api/customization", customizationRoutes);
@@ -211,11 +202,6 @@ test("user and admin history routes enforce ownership, authentication, masking a
   );
   const adminPath = `/api/admin/users/${b}/payments`;
   assert.equal((await fetch(base + adminPath, { headers })).status, 401);
-  const token = jwt.sign(
-    { typ: "admin-access", email: "admin@example.com" },
-    adminEnv.jwtSecret,
-    { issuer: "zyrava-admin", audience: "zyrava-admin-web", expiresIn: "1m" },
-  );
   const adminHeaders = { Authorization: `Bearer ${token}` };
   const adminResponse = await fetch(base + adminPath, {
     headers: adminHeaders,

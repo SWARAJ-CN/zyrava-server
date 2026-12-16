@@ -19,7 +19,7 @@ export async function recordSessionActivity(user, id, meta, report) {
       updates.displayNetwork = { publicIp: candidate.ip, observedIp: observed.ip, checkedAt: new Date() };
     }
   }
-  const row = await Session.findOneAndUpdate({ user, _id: id }, { $set: updates }, { new: true })
+  const row = await Session.findOneAndUpdate({ user, _id: id }, { $set: updates }, { returnDocument: "after" })
     .select("displayNetwork").lean();
   const recent = row?.displayNetwork;
   const needsPublicIp = Boolean(row && !observed.coordinates && !(recent?.checkedAt &&
@@ -63,4 +63,12 @@ export async function revokeSessionDevice(user, id) {
   // Keep retries idempotent and scope both operations to this account.
   await Session.deleteOne({ _id: id, user });
   await endSessionConnections(user, id);
+}
+
+export async function endPreviousSessions(user, previousVersion) {
+  // A fresh login may already exist. Only clean up the old sessions.
+  const filter = { user, $or: [{ authVersion: mongoose.trusted({ $lte: previousVersion }) }, { authVersion: null }] };
+  const sessions = await Session.find(filter).select("_id").lean();
+  await Session.deleteMany(filter);
+  await Promise.all(sessions.map(({ _id }) => endSessionConnections(user, _id)));
 }

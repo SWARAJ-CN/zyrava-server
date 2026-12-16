@@ -1,6 +1,7 @@
 import { ListenerFeedback } from "../../models/HomeEngagement.js";
 import { LinkSearch } from "../../models/LinkSearch.js";
 import { PushDevice } from "../../models/PushDevice.js";
+import { PasswordReset } from "../../models/PasswordReset.js";
 import {
   escapeRegex,
   historyEvents,
@@ -349,6 +350,7 @@ export async function deleteUser(id, confirm) {
     LinkSearch.deleteMany({ user: uid }),
     PushDevice.deleteMany({ user: uid }),
     welcomeEmails().deleteOne({ _id: uid }),
+    PasswordReset.deleteMany({ user: uid }),
   ]);
 
   const removedUser = await users().deleteOne({ _id: uid });

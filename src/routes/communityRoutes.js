@@ -36,6 +36,7 @@ communityRoutes.use(asyncHandler(async (req, _res, next) => {
 // Writes are POST-only with the verb in the path, the same contract the library
 // router uses, so no CORS method widening and no preflight is needed.
 communityRoutes.get("/summary", validate(summarySchema), communityController.summary);
+communityRoutes.get("/inbox", chatReadLimiter, validate(conversationsSchema), communityController.inbox);
 communityRoutes.get("/people", validate(peopleSchema), communityController.people);
 communityRoutes.get("/requests", validate(requestsSchema), communityController.requests);
 communityRoutes.get(

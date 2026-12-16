@@ -132,15 +132,14 @@ function discoverablePeople() {
   };
 }
 
-export async function visibleOnlineIds() {
-  const ids = onlineUserIds();
+export async function publiclyVisibleIds(ids) {
   if (!ids.length) return [];
   const rows = await User.find({ _id: mongoose.trusted({ $in: ids }), ...discoverablePeople() }).select("_id").lean();
-  return rows.map(row => asId(row._id)).filter(isOnline);
+  return rows.map(row => asId(row._id));
 }
 
-export function publiclyVisible(userId) {
-  return User.exists({ _id: userId, ...discoverablePeople() });
+export async function visibleOnlineIds() {
+  return (await publiclyVisibleIds(onlineUserIds())).filter(isOnline);
 }
 
 /** People you can ask to chat with, with the current relationship attached. */
@@ -530,8 +529,8 @@ export async function markRead(viewerId, conversationId, messageIds) {
   return { conversationId: asId(conversation._id), messageIds: ids, unread };
 }
 
-export async function unreadTotal(viewerId) {
-  const hidden = await hiddenCommunityIds();
+export async function unreadTotal(viewerId, hidden = null) {
+  hidden ??= await hiddenCommunityIds();
   const conversations = await Conversation.find({
     members: mongoose.trusted({ $all: [viewerId], $nin: hidden }),
     removedFor: mongoose.trusted({ $ne: viewerId }),
@@ -546,11 +545,15 @@ export async function unreadTotal(viewerId) {
   });
 }
 
+// All concurrent opening tabs need the same public count. Share only the
+// in-flight read, never a cached visibility decision or a listener's inbox.
+let readingSummary;
 export async function summary(viewerId) {
-  const hidden = await hiddenCommunityIds();
-  const [online, unread, requests] = await Promise.all([
-    visibleOnlineIds(),
-    unreadTotal(viewerId),
+  readingSummary ??= Promise.all([visibleOnlineIds(), hiddenCommunityIds()])
+    .finally(() => { readingSummary = undefined; });
+  const [online, hidden] = await readingSummary;
+  const [unread, requests] = await Promise.all([
+    unreadTotal(viewerId, hidden),
     ChatRequest.countDocuments({ to: viewerId, status: "pending", from: mongoose.trusted({ $nin: hidden }) }),
   ]);
   return { unread, requests, online: online.length };

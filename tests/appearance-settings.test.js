@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import jwt from "jsonwebtoken";
+import { adminSession } from "./helpers/adminSession.js";
 import { AppearanceSettings } from "../src/models/AppearanceSettings.js";
 import {
   readAppearance,
@@ -9,7 +9,6 @@ import {
 } from "../src/services/appearanceService.js";
 import { appearanceRoutes } from "../src/routes/appearanceRoutes.js";
 import { adminRoutes } from "../src/admin/routes/index.js";
-import { adminEnv } from "../src/admin/env.js";
 import { signAccessToken } from "../src/utils/tokens.js";
 import { database } from "./helpers/customizationDatabase.js";
 import {
@@ -63,15 +62,7 @@ test("appearance defaults to current theme and stores the administrator's choice
 
 test("appearance reads are public without audit details; only administrators can set a strict boolean", async (t) => {
   fixture(t);
-  const previous = {
-    configured: adminEnv.configured,
-    jwtSecret: adminEnv.jwtSecret,
-  };
-  Object.assign(adminEnv, {
-    configured: true,
-    jwtSecret: "appearance-test-admin-only-secret",
-  });
-  t.after(() => Object.assign(adminEnv, previous));
+  const token = await adminSession(t);
   const app = express();
   app.use(express.json());
   app.use("/api/appearance", appearanceRoutes);
@@ -100,11 +91,6 @@ test("appearance reads are public without audit details; only administrators can
     401,
   );
   assert.equal((await readAppearance()).vimithaThemeEnabled, true);
-  const token = jwt.sign(
-    { typ: "admin-access", email: "admin@example.com" },
-    adminEnv.jwtSecret,
-    { issuer: "zyrava-admin", audience: "zyrava-admin-web", expiresIn: "1m" },
-  );
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",

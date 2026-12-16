@@ -5,9 +5,10 @@ import { clearRefreshCookie } from "../utils/cookies.js";
 import { Router } from "express";
 import { issueCsrf, verifyCsrf } from "../middleware/csrf.js";
 import { requireAuth } from "../middleware/auth.js";
-import { authLimiter, refreshLimiter, registerLimiter, signInLimiter } from "../middleware/rateLimit.js";
+import { authLimiter, refreshLimiter, registerLimiter, resetEmailLimiters, resetNetworkLimiter, signInLimiter } from "../middleware/rateLimit.js";
 import { validate } from "../middleware/validate.js";
-import { loginSchema, registerSchema, socialLoginSchema } from "../validators/auth.js";
+import { completeResetSchema, loginSchema, registerSchema, requestResetSchema, socialLoginSchema, verifyResetSchema } from "../validators/auth.js";
+import { completePasswordReset, requestPasswordReset, verifyPasswordReset } from "../services/passwordReset.js";
 import * as authController from "../controllers/authController.js";
 
 export const authRoutes = Router();
@@ -27,6 +28,21 @@ authRoutes.post("/social", verifyCsrf, authLimiter, validate(socialLoginSchema),
 authRoutes.post("/refresh", verifyCsrf, refreshLimiter, authController.refresh);
 authRoutes.post("/logout", verifyCsrf, authController.logout);
 authRoutes.get("/me", requireAuth, authController.me);
+
+authRoutes.post("/forgot-password/request", verifyCsrf, resetNetworkLimiter,
+  validate(requestResetSchema), ...resetEmailLimiters, asyncHandler(async (req, res) => {
+    const challenge = await requestPasswordReset(req.valid.body.email);
+    res.status(202).set("Cache-Control", "no-store").json(challenge);
+  }));
+authRoutes.post("/forgot-password/verify", verifyCsrf, resetNetworkLimiter,
+  validate(verifyResetSchema), asyncHandler(async (req, res) => {
+    res.set("Cache-Control", "no-store").json(await verifyPasswordReset(req.valid.body));
+  }));
+authRoutes.post("/forgot-password/complete", verifyCsrf, resetNetworkLimiter,
+  validate(completeResetSchema), asyncHandler(async (req, res) => {
+    await completePasswordReset(req.valid.body);
+    res.set("Cache-Control", "no-store").status(204).end();
+  }));
 
 authRoutes.get("/devices", requireAuth, asyncHandler(async (req, res) => {
   res.set("Cache-Control", "private, no-store").json({ devices: await listSessionDevices(req.userId, req.sessionId, req.authVersion) });

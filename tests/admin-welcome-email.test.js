@@ -25,7 +25,7 @@ const { AdminSession } = await import("../src/models/AdminSession.js");
 const { login } = await import("../src/admin/services/authService.js");
 const { dueForWelcome, sendDueWelcomeEmails, welcomeStatus, welcomeSettings } =
   await import("../src/admin/services/welcomeEmailService.js");
-const { createWelcomeMailer, deliveryFailure, unsubscribeUser, validAddress } =
+const { createWelcomeMailer, deliveryFailure, unsubscribeUser, validAddress, welcomeMailerSetup } =
   await import("../src/admin/services/welcomeMail.js");
 const { addSocket, removeSocket } = await import("../src/realtime/presence.js");
 const { listUsers, deleteUser } = await import("../src/admin/services/usersService.js");
@@ -88,10 +88,54 @@ test("manual status, invalid recipients and disabled configuration", async () =>
   assert.equal(welcomeSettings().automatic, true);
   adminEnv.welcomeEmailAuto = false;
   try {
+    assert.equal(welcomeSettings().configured, true);
+    assert.equal(welcomeSettings().setupIssue, null);
     assert.equal(welcomeSettings().automatic, false);
     await sendDueWelcomeEmails();
   } finally {
     adminEnv.welcomeEmailAuto = true;
+  }
+});
+
+test("setup reports the missing setting and does not disclose credentials or fall back to SMTP", () => {
+  const smtp = {
+    SMTP_USER: "sender@example.test", SMTP_PASSWORD: randomUUID(), SMTP_HOST: "smtp.example.test",
+  };
+  for (const [settings, issue] of [
+    [{ RENDER: "true" }, "relay_key_missing"],
+    [{ ...smtp, ADMIN_WELCOME_RELAY_SECRET: "generated_secret" }, "relay_key_short"],
+    [{ ...smtp, ADMIN_WELCOME_RELAY_SECRET: "same_generated_secret" }, "relay_key_short"],
+    [{ ...smtp, SMTP_USER: "bad-address" }, "direct_user"],
+    [{ ...smtp, SMTP_HOST: "  " }, "direct_host"],
+    [{ ...smtp, SMTP_PASSWORD: "" }, "direct_password"],
+    [{ ...smtp, SMTP_PORT: "oops" }, "direct_port"],
+  ]) assert.deepEqual(welcomeMailerSetup(settings), { issue });
+
+  const relay = { ADMIN_WELCOME_RELAY_SECRET: randomUUID(), RENDER: "true" };
+  assert.equal(typeof welcomeMailerSetup(relay).deliver, "function");
+  const apiUrl = adminEnv.apiUrl;
+  try {
+    adminEnv.apiUrl = "http://api.example.test";
+    assert.deepEqual(welcomeMailerSetup(relay), { issue: "api_url" });
+    adminEnv.apiUrl = "not a URL";
+    assert.deepEqual(welcomeMailerSetup(relay), { issue: "api_url" });
+  } finally {
+    adminEnv.apiUrl = apiUrl;
+  }
+});
+
+test("a short relay secret gives the same safe diagnostic for the panel, check and send", async t => {
+  const previous = process.env.ADMIN_WELCOME_RELAY_SECRET;
+  process.env.ADMIN_WELCOME_RELAY_SECRET = "generated_secret";
+  t.after(() => { process.env.ADMIN_WELCOME_RELAY_SECRET = previous; });
+  const service = await import("../src/admin/services/welcomeEmailService.js?short-relay-secret");
+  const settings = service.welcomeSettings();
+  assert.equal(settings.configured, false);
+  assert.equal(settings.automatic, false);
+  assert.equal(settings.setupIssue, "relay_key_short");
+  assert(!JSON.stringify(settings).includes(process.env.ADMIN_WELCOME_RELAY_SECRET));
+  for (const action of [service.verifyWelcomeEmail, () => service.sendWelcomeEmail(id, to)]) {
+    await assert.rejects(action, { status: 503, issue: "relay_key_short" });
   }
 });
 

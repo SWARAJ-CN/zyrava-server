@@ -2,9 +2,9 @@ import { notifyUser, notifyOnline } from "../services/pushService.js";
 import { broadcastAll, emitToUser, emitToUsers } from "./rooms.js";
 import {
   conversationSummaryFor, messageViewFor,
-  personView, publiclyVisible, visibleOnlineIds,
+  personView, publiclyVisibleIds,
 } from "../services/communityService.js";
-import { isOnline } from "./presence.js";
+import { isOnline, onlineUserIds } from "./presence.js";
 
 const asId = (value) => String(value ?? "");
 
@@ -18,21 +18,59 @@ const asId = (value) => String(value ?? "");
  * the receiver would label the wrong messages as theirs.
  */
 
-/** What is already online when this tab opens, so the lists start truthful. */
-export async function presenceSnapshot(socket) {
-  socket.emit("presence:init", { online: await visibleOnlineIds() });
+// Reconnects often arrive together. Combine their visibility lookup and, for
+// bursts, broadcast one ordinary snapshot instead of one event per listener.
+// Serialize reads so a slow earlier snapshot cannot overwrite a newer one.
+const opening = new Set();
+const changes = new Map();
+let scheduled = false;
+
+function schedulePresence() {
+  if (scheduled) return;
+  scheduled = true;
+  setTimeout(() => {
+    flushPresence().catch(() => console.warn("[community] Presence refresh unavailable.")).finally(() => {
+      scheduled = false;
+      if (opening.size || changes.size) schedulePresence();
+    });
+  }, 120).unref();
 }
 
-/** Tell the room that a listener came or went. */
-export async function presenceChanged(userId, lastSeenAt) {
-  if (!await publiclyVisible(userId)) return;
-  const online = isOnline(userId);
-  if (online) void notifyOnline(userId).catch(() => console.warn("[push] Presence notice unavailable."));
-  broadcastAll("presence:update", {
-    userId: asId(userId),
-    online,
-    lastSeenAt: lastSeenAt ? new Date(lastSeenAt).toISOString() : null,
-  });
+export function presenceSnapshot(socket) {
+  opening.add(socket);
+  schedulePresence();
+}
+
+export function presenceChanged(userId, lastSeenAt) {
+  changes.set(asId(userId), lastSeenAt?.toISOString() ?? null);
+  schedulePresence();
+}
+
+async function flushPresence() {
+  const tabs = [...opening];
+  const pending = new Map(changes);
+  opening.clear();
+  changes.clear();
+  const bulk = pending.size > 8;
+  const ids = new Set(pending.keys());
+  if (tabs.length || bulk) for (const id of onlineUserIds()) ids.add(id);
+  // Use the same profile visibility rules for snapshots, arrivals and departures.
+  const visible = await publiclyVisibleIds([...ids]);
+  const changed = visible.filter(id => pending.has(id));
+  const arrivals = changed.filter(isOnline);
+  if (arrivals.length) void notifyOnline(arrivals).catch(() => console.warn("[push] Presence notice unavailable."));
+  if (bulk && changed.length) {
+    const left = Object.fromEntries(changed.filter(id => !isOnline(id)).map(id => [id, pending.get(id)]));
+    broadcastAll("presence:init", { online: visible.filter(isOnline), left });
+    return;
+  }
+  if (tabs.length) {
+    const online = visible.filter(isOnline);
+    for (const socket of tabs) if (socket.connected) socket.emit("presence:init", { online });
+  }
+  for (const userId of changed) {
+    broadcastAll("presence:update", { userId, online: isOnline(userId), lastSeenAt: pending.get(userId) });
+  }
 }
 
 /** The request as its target reads it: incoming, and showing the sender. */

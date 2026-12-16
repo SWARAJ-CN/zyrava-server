@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
-import geoip from "geoip-lite";
+import { lookupLocation } from "../../utils/locationDatabase.js";
 
 const regionNames =
   typeof Intl.DisplayNames === "function"
@@ -15,7 +15,7 @@ export function cleanIp(value) {
 export function lookupIp(value) {
   const ip = cleanIp(value);
   const publicIp = ip && ipaddr.parse(ip).range() === "unicast";
-  const found = publicIp ? geoip.lookup(ip) : null;
+  const found = publicIp ? lookupLocation(ip) : null;
   const [lat, lon] = found?.ll ?? [];
   const hasPoint = Number.isFinite(lat) && Math.abs(lat) <= 90 &&
     Number.isFinite(lon) && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0);

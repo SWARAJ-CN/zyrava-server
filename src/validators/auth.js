@@ -34,6 +34,18 @@ const passwordField = z
 
 export const nameField = z.string().trim().min(2, "Name is too short.").max(80);
 
+const recoveryToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const recoverySchema = (fields) => z.object({
+  body: z.object(fields).strict(),
+  query: z.object({}).strict(),
+  params: z.object({}).strict(),
+}).strict();
+export const requestResetSchema = recoverySchema({ email: emailField });
+export const verifyResetSchema = recoverySchema({ requestId: recoveryToken, code: z.string().regex(/^\d{6}$/) });
+export const completeResetSchema = recoverySchema({
+  requestId: recoveryToken, resetToken: recoveryToken, password: passwordField,
+});
+
 export const registerSchema = z
   .object({
     body: z

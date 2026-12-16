@@ -1,4 +1,4 @@
-import geoip from "geoip-lite";
+import { lookupLocation } from "../utils/locationDatabase.js";
 import { Visit } from "../models/Visit.js";
 
 /**
@@ -78,7 +78,7 @@ export function attribute({ path, referrer }) {
  */
 export async function recordVisit(req, { clientId, path, referrer }) {
   const ip = clientIp(req);
-  const geo = ip && !PRIVATE.test(ip) ? geoip.lookup(ip) : null;
+  const geo = ip && !PRIVATE.test(ip) ? lookupLocation(ip) : null;
   const accept = (req.get("accept-language") ?? "").split(",")[0]?.trim() ?? "";
 
   return Visit.create({

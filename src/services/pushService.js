@@ -21,7 +21,7 @@ async function readIdentity() {
   const existing = await PushIdentity.findById("vapid").lean();
   if (existing) return existing;
   // Mongo's unique _id preserves the same signing identity across restarts and replicas.
-  return PushIdentity.findByIdAndUpdate("vapid", { $setOnInsert: webpush.generateVAPIDKeys() }, { upsert: true, new: true }).lean();
+  return PushIdentity.findByIdAndUpdate("vapid", { $setOnInsert: webpush.generateVAPIDKeys() }, { upsert: true, returnDocument: "after" }).lean();
 }
 export function identity() {
   identityPromise ??= readIdentity().catch(error => { identityPromise = undefined; throw error; });
@@ -96,12 +96,13 @@ export async function notifyUser(user, payload) {
 }
 
 const recentArrivals = new Map();
-export async function notifyOnline(userId) {
+export async function notifyOnline(userIds) {
   const now = Date.now();
   for (const [id, at] of recentArrivals) if (now - at >= 15 * minute) recentArrivals.delete(id);
-  if (recentArrivals.has(String(userId))) return;
-  recentArrivals.set(String(userId), now);
-  const excluded = [null, userId, ...await hiddenCommunityIds()];
+  const arrivals = userIds.filter(id => !recentArrivals.has(String(id)));
+  if (!arrivals.length) return;
+  for (const id of arrivals) recentArrivals.set(String(id), now);
+  const excluded = [null, ...userIds, ...await hiddenCommunityIds()];
   const query = { user: trusted({ $nin: excluded }), $or: [
     { lastPresence: null }, { lastPresence: trusted({ $lt: new Date(now - 2 * minute) }) },
   ], lastActive: trusted({ $lt: new Date(now - minute) }) };
@@ -140,7 +141,7 @@ export async function getTestBroadcast() {
 async function runBroadcast() {
   for (;;) {
     const lease = new Date(Date.now() + 60000);
-    const job = await PushBroadcast.findOneAndUpdate({ _id: broadcastId, running: true, lease: trusted({ $lte: new Date() }) }, { $set: { lease } }, { new: true }).lean();
+    const job = await PushBroadcast.findOneAndUpdate({ _id: broadcastId, running: true, lease: trusted({ $lte: new Date() }) }, { $set: { lease } }, { returnDocument: "after" }).lean();
     if (!job) return;
     const devices = await PushDevice.find({ user: trusted({ $ne: null }), _id: trusted({ $gt: job.cursor }), createdAt: trusted({ $lte: job.started }) }).sort({ _id: 1 }).limit(16).lean();
     const results = await sendBatch(devices, { kind: "admin", title: "ZYRAVA", body: TEST_BODY, tag: "test-" + job.started.getTime() });

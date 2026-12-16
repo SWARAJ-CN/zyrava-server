@@ -3,6 +3,23 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { lookupIp } from "../src/admin/lib/geo.js";
 import { readSessionIp } from "../src/utils/sessionIp.js";
+import { lookupLocation } from "../src/utils/locationDatabase.js";
+
+test("bounded location pages preserve the bundled IPv4 and IPv6 results across evictions", async () => {
+  const { default: reference } = await import("geoip-lite");
+  const fields = row => row?.country
+    ? [row.country, row.region, row.city, row.timezone, row.ll, row.area]
+    : null;
+  const check = value => assert.deepEqual(fields(lookupLocation(value)), fields(reference.lookup(value)));
+  check("::ffff:81.2.69.160");
+  // Only local table lookups, including more unique locations than the cache.
+  for (let n = 0; n < 512; n++) {
+    check([1 + n % 220, n % 253, (n * 31) % 256, 1].join("."));
+    check((0x2000 + n).toString(16) + ":4860::1");
+  }
+  check("81.2.69.160");
+  check("2001:4860:4860::8888");
+});
 
 test("private, reserved, missing, and invalid IPs have no map point", () => {
   for (const ip of ["10.199.108.123", "::ffff:a00:1", "fd00::1", "fe90::1", "192.0.2.8", "100.64.0.1", "127.0.0.1"]) {
