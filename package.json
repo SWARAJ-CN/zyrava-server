@@ -11,6 +11,8 @@
     "dev": "node --watch src/server.js",
     "prestart": "node moderation/postinstall.js --if-missing",
     "start": "node --optimize-for-size --max-semi-space-size=3 src/server.js",
+    "prestart:images": "node moderation/postinstall.js --if-missing",
+    "start:images": "node src/imageServer.js",
     "check": "node --check src/server.js",
     "postinstall": "node moderation/postinstall.js && node spotify/postinstall.js",
     "spotify:setup": "sh spotify/install.sh",

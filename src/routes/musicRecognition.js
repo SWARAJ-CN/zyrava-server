@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Router, raw } from "express";
 import rateLimit from "express-rate-limit";
 import { AppError, asyncHandler } from "../utils/http.js";
+import { readSessionIp } from "../utils/sessionIp.js";
 import { recognizeVideo } from "../services/youtubeRecognition.js";
 
 const root = new URL("../../", import.meta.url);
@@ -15,11 +16,26 @@ const languages = JSON.parse(readFileSync(new URL("music-search/languages.json",
 function readMedia(mode, language, data, signal) {
   return new Promise((resolve, reject) => {
     const args = mode === "youtube" ? ["-I", youtube] : ["-I", script, mode, language];
+    // Leave room for catalogue lookups inside the web route's 48s budget.
+    const timeout = mode === "image" ? 34000 : 20000;
+    const started = Date.now();
     const child = execFile(python, args, {
-      signal, timeout: 20000, killSignal: "SIGKILL", maxBuffer: mode === "youtube" ? 1600000 : 600000, encoding: "buffer",
-      env: { PATH: process.env.PATH, HF_HUB_OFFLINE: "1", OMP_NUM_THREADS: "2", OPENBLAS_NUM_THREADS: "1", MALLOC_ARENA_MAX: "2" },
+      signal, timeout, killSignal: "SIGKILL", maxBuffer: mode === "youtube" ? 1600000 : 600000, encoding: "buffer",
+      env: {
+        PATH: process.env.PATH, HF_HUB_OFFLINE: "1", OMP_NUM_THREADS: "2", OPENBLAS_NUM_THREADS: "1", MALLOC_ARENA_MAX: "2",
+        ...(mode === "image" && { OMP_NUM_THREADS: "1", OMP_THREAD_LIMIT: "1", MALLOC_TRIM_THRESHOLD_: "131072" }),
+      },
     }, (error, output) => {
-      if (error) return reject(new AppError(error.code === 2 ? 422 : 503, "Could not read this sample."));
+      if (error) {
+        if (error.code === 2) return reject(new AppError(422, "Could not read this sample."));
+        const elapsed = Date.now() - started;
+        const timedOut = error.killed && elapsed >= timeout;
+        // Never log the upload, OCR text, or Python stderr.
+        if (!signal.aborted) console.warn("[recognition] Worker failed", {
+          mode, elapsed, code: error.code, signal: error.signal, timedOut,
+        });
+        return reject(new AppError(timedOut ? 504 : 503, "Could not read this sample."));
+      }
       resolve(output);
     });
     child.stdin.on("error", () => {}); // execFile reports process failure.
@@ -29,7 +45,11 @@ function readMedia(mode, language, data, signal) {
 
 export function recognitionRoutes(read = readMedia, identify = recognizeVideo) {
   const router = Router();
-  const limit = rateLimit({ windowMs: 60000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
+  const limit = rateLimit({
+    windowMs: 60000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false,
+    keyGenerator: req => readSessionIp(req),
+    message: { error: "Search is busy. Try again in a moment." },
+  });
   // At most one model resident at a time on small account hosts.
   let busy = false;
   router.post("/:mode(image|artwork|music|speech|youtube)", limit,

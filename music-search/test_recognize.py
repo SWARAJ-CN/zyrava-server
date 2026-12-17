@@ -22,6 +22,37 @@ def sample(format="JPEG", **options):
 
 
 class ScreenshotTests(unittest.TestCase):
+    def test_flat_playlist_takes_the_lightweight_path_and_preserves_artwork_coordinates(self):
+        image = Image.new("RGB", (1024, 860), "#141414")
+        for i in range(13):
+            image.paste((160, 112, 74), (20, 10 + i*64, 60, 50 + i*64))
+
+        def read(page, model):
+            self.assertEqual(model, "eng")
+            self.assertEqual(page.size, (1536, 1290))
+            return [line for i in range(13) for line in (
+                [108, 15 + i*96, 24, f"Song {i}"],
+                [108, 45 + i*96, 21, "Artist"],
+                [750, 30 + i*96, 21, "Album"],
+            )]
+
+        with patch.object(reader, "detect_script", return_value="Latin"), \
+                patch.object(reader, "language_lines", side_effect=read), \
+                patch.object(reader, "rapid_lines") as neural:
+            rows = reader.screenshot(image, "")
+            neural.assert_not_called()
+        self.assertEqual(len(rows), 39)
+        self.assertEqual(rows[-3][:4], [72, 778, 16, "Song 12"])
+        self.assertEqual(sum(len(line) == 5 for line in rows), 13)
+
+    def test_sparse_credits_still_get_the_artwork_reader(self):
+        image = Image.new("RGB", (900, 760), "navy")
+        with patch.object(reader, "detect_script", return_value="Latin"), \
+                patch.object(reader, "language_lines", return_value=[[40, 50, 22, "Publisher"]]), \
+                patch.object(reader, "rapid_lines", return_value=[[16, 60, 64, "Title"]]) as neural:
+            self.assertEqual(reader.screenshot(image, ""), [[16, 60, 64, "Title"]])
+            neural.assert_called_once()
+
     def test_stacked_display_type_keeps_the_slanted_artist_credit(self):
         rows = [
             ([[304, 35], [615, 43], [612, 139], [301, 131]], "MALAYALT", .91),

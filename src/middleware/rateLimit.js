@@ -6,16 +6,25 @@ import { resetPolicy } from "../config/passwordReset.js";
 
 const message = (error) => ({ error });
 
-// Many signed-in listeners can arrive from a single proxy or shared network.
-// Only a verified access token can select a listener's chat budget. The route
-// still checks the live session, membership, upload ownership and its own limits.
+// A model request (including artwork verification or a rejected busy request)
+// must never spend a listener's ordinary API allowance. Keep the network guard
+// on this namespace in addition to the tighter recognition route limit.
 function requestBudget(req) {
-  if (req.path.startsWith("/api/media/") || req.path.startsWith("/api/community/")) {
+  const path = req.path.toLowerCase();
+  if (/^\/api\/music\/recognize(?:\/|$)/.test(path)) return "recognition:" + readSessionIp(req);
+  if (/^\/api\/appearance\/?$/.test(path)) return "appearance:" + readSessionIp(req);
+
+  // Many listeners share a reverse proxy. Only a verified token selects
+  // a per-account counter. Login, reset and other public guards stay IP based.
+  const chat = /^\/api\/(media|community)(?:\/|$)/.test(path);
+  if (chat || /^\/api\/(library|profile|customization|home-feed|push|auth\/devices)(?:\/|$)/.test(path)) {
     const header = req.get("authorization") ?? "";
     if (header.startsWith("Bearer ") && header.length < 2048) {
       try {
         const claims = verifyAccessToken(header.slice(7));
-        if (claims.typ === "access" && /^[a-f0-9]{24}$/i.test(claims.sub)) return "chat:" + claims.sub;
+        if (claims.typ === "access" && /^[a-f0-9]{24}$/i.test(claims.sub)) {
+          return (chat ? "chat:" : "listener:") + claims.sub;
+        }
       } catch { /* Invalid credentials share the ordinary network limit. */ }
     }
   }
@@ -58,6 +67,7 @@ export function signInLimiter(field) {
 }
 
 export const refreshLimiter = rateLimit({
+  keyGenerator: req => readSessionIp(req),
   windowMs: 15 * 60 * 1000,
   limit: 120,
   standardHeaders: "draft-7",

@@ -65,6 +65,31 @@ def enhance(image):
     return ImageOps.autocontrast(enlarged, cutoff=1).filter(ImageFilter.UnsharpMask(1.6, 90, 4))
 
 
+def printed_list(gray, image):
+    """Read flat-background lists without loading the neural artwork models."""
+    from statistics import median
+    from PIL import Image
+    # Keep highlighted rows visible, including pale credits on grey. Work
+    # on grayscale only and map coordinates back before sampling colour art.
+    scale = min(1.5, 2400 / max(gray.size))
+    size = tuple(max(1, round(side * scale)) for side in gray.size)
+    page = gray.resize(size, Image.Resampling.LANCZOS).point(lambda x: (x - 67) * 2.78)
+    lines = language_lines(page, "eng")
+    if len(lines) < 8:
+        return None
+    for line in lines:
+        line[:3] = [round(v / scale) for v in line[:3]]
+    # Reject scattered poster credits and page furniture. A music list
+    # repeats the same left edge at several different vertical positions.
+    unit = median(row[2] for row in lines)
+    column = max(lines, key=lambda row: sum(abs(other[0]-row[0]) <= unit for other in lines))
+    aligned = [row for row in lines if abs(row[0]-column[0]) <= unit]
+    if len(aligned) < 6 or max(row[2] for row in aligned) > image.height / 12:
+        return None
+    refine_playlist_column(image, lines, reread=False)
+    return lines
+
+
 def screenshot(original, language, image=None):
     from PIL import Image, ImageOps, ImageStat
     image = image or enhance(original)
@@ -75,6 +100,7 @@ def screenshot(original, language, image=None):
         gray = ImageOps.invert(gray)
     try:
         models = language
+        script = None
         if not language:
             script = detect_script(gray)
             if small and not script:
@@ -83,6 +109,11 @@ def screenshot(original, language, image=None):
                 if script in ("Bengali", "Devanagari"):
                     models = "hin+ben+mar"
             models = models or ("eng" if small and script == "Latin" else SCRIPT_MODELS.get(script))
+        if not small and (language == "eng" or not language and script in ("Latin", None)):
+            if max(gray.histogram()) >= gray.width * gray.height * .35:
+                printed = printed_list(gray, image)
+                if printed:
+                    return printed
         if models:
             lines = language_lines(gray, models)
             if small and (len(lines) < 2 or len(lines) % 2):
@@ -105,7 +136,7 @@ def screenshot(original, language, image=None):
     return lines
 
 
-def refine_playlist_column(image, lines):
+def refine_playlist_column(image, lines, reread=True):
     """Re-read small type in a playlist's stacked title and artist column."""
     from difflib import SequenceMatcher
     import numpy as np
@@ -122,6 +153,8 @@ def refine_playlist_column(image, lines):
     main = [line for line in lines if abs(line[0]-column) <= height]
     if column >= height*2:
         attach_thumbnails(image, main, int(column), height)
+    if not reread:
+        return
     try:
         from tesserocr import PyTessBaseAPI, PSM
         with PyTessBaseAPI(path=str(OCR_PATH), lang="eng", psm=PSM.SINGLE_LINE) as engine:
@@ -180,8 +213,10 @@ def rapid_reader():
     import cv2
     from rapidocr_onnxruntime import RapidOCR
     cv2.setNumThreads(1)
-    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1,
-                    det_limit_type="max", det_limit_side_len=1440, use_cls=False)
+    # RapidOCR's detector selects its own size buckets. Bound the image at
+    # the preprocessor and avoid padding a whole batch to the longest line.
+    return RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1,
+                    det_limit_type="max", max_side_len=608, rec_batch_num=1, use_cls=False)
 
 
 def text_bounds(box):
@@ -267,6 +302,12 @@ def expanded_title(mat, box, initial, engine):
     import numpy as np
     from difflib import SequenceMatcher
     x, y, w, h = cv2.boundingRect(np.asarray(box, dtype=np.float32))
+    # A slanted baseline inflates the enclosing rectangle. Size the margin
+    # from the character height so the crop doesn't pick up adjacent lines.
+    left, top, right, bottom = text_bounds(box)
+    if h > (bottom-top) * 1.1:
+        pad = (bottom-top) * .025
+        x, y, w, h = cv2.boundingRect(np.asarray([[left, top-pad], [right, bottom+pad]], dtype=np.float32))
     crop = mat[max(0, y-h//2):y+h+h//2, max(0, x-h):x+w+h]
     # Colored type can be almost invisible in grayscale. Require agreement
     # across representations before using a weak reading as a lookup hint.

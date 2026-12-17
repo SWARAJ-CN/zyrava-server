@@ -305,6 +305,21 @@ Set the same server-only `SIGNIN_IP_SECRET` in the Vercel music app and the Rend
 
 ## Image and voice search
 
+Recognition and appearance polling have separate request counters. Authenticated
+library and profile operations share a per-listener limit across tabs. The
+recognition endpoint still accepts at most 30 requests per minute per network
+and runs one model job at a time.
+
+**Optional separate image service.** To isolate memory and hosting limits,
+deploy this same repository as a second Render web service with `npm ci`,
+`npm run start:images`, and health check `/health`. Keep the existing account
+service on `npm start`. The separate service exposes only the image and artwork
+POST endpoints and health check. It needs no MongoDB connection or account
+credentials. Set `IMAGE_SEARCH_API_URL` in the Next.js deployment to the new
+service's HTTPS origin and redeploy the web app. Verify that an image upload
+appears in the new service's access logs while the original API still serves
+account requests.
+
 The music app posts an image or short microphone sample to its own `/api/music/identify` route. That route sends the sample to this server at `/api/music/recognize/:mode`. Set `NEXT_PUBLIC_API_URL` on the music app to the account API origin.
 
 The on-demand worker in `music-search/recognize.py` uses the managed Python environment described below. The installer verifies the [Tesseract fast models](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd) against pinned checksums. Image search detects the writing system locally and loads the corresponding OCR models alongside English. RapidOCR handles Latin and Chinese text and serves as a fallback when detection is inconclusive. The language selector can override detection for a short or mixed-language image. Spoken search uses the local Whisper Tiny model. Nearby music uses PyAV to decode browser recordings, then the music app server sends an audio fingerprint to Shazam.

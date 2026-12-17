@@ -9,6 +9,7 @@ Object.assign(process.env, {
   JWT_ACCESS_SECRET: randomUUID(), JWT_REFRESH_SECRET: randomUUID(),
 });
 const { globalLimiter } = await import("../src/middleware/rateLimit.js");
+const { recognitionRoutes } = await import("../src/routes/musicRecognition.js");
 const { signAccessToken } = await import("../src/utils/tokens.js");
 const { addSocket, removeSocket } = await import("../src/realtime/presence.js");
 const { presenceSnapshot, presenceChanged } = await import("../src/realtime/emit.js");
@@ -20,6 +21,46 @@ const { ChatRequest } = await import("../src/models/ChatRequest.js");
 const { summary } = await import("../src/services/communityService.js");
 const id = n => n.toString(16).padStart(24, "0");
 const query = rows => ({ select() { return this; }, lean: async () => rows });
+
+test("recognition throttling cannot block the library, session or another listener behind the proxy", async t => {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(globalLimiter);
+  app.use("/api/music/recognize", recognitionRoutes(async () => Buffer.from('{"lines":[]}')));
+  app.use((_req, res) => res.sendStatus(204));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const request = (path, token, sample = false) => fetch(
+    "http://127.0.0.1:" + server.address().port + "/api/" + path, {
+      headers: {
+        "X-Forwarded-For": "192.0.2.3", "Content-Type": "application/octet-stream",
+        ...(token && { Authorization: "Bearer " + token }),
+      },
+      ...(sample && { method: "POST", body: "sample" }),
+    });
+  const user = signAccessToken({ _id: id(101) }, id(201));
+  const otherTab = signAccessToken({ _id: id(101) }, id(202));
+  const neighbor = signAccessToken({ _id: id(102) }, id(203));
+  for (let i = 0; i < 30; i++) {
+    const response = await request("music/recognize/" + (i % 2 ? "artwork" : "image"), null, true);
+    assert.equal(response.status, 200);
+    await response.text();
+  }
+  assert.equal((await request("music/recognize/image", null, true)).status, 429);
+  const remaining = async (path, token) => {
+    const response = await request(path, token);
+    assert.equal(response.status, 204);
+    return Number(response.headers.get("ratelimit").match(/remaining=(\d+)/)[1]);
+  };
+  assert.equal(await remaining("auth/csrf"), 239);
+  assert.equal(await remaining("appearance"), 239);
+  assert.equal(await remaining("library", user), 239);
+  assert.equal(await remaining("profile/settings", otherTab), 238);
+  assert.equal(await remaining("library", neighbor), 239);
+  assert.equal(await remaining("library", "invalid"), 238);
+  assert.equal(await remaining("auth/login", user), 237);
+});
 
 test("chat budgets follow the signed-in listener across tabs on a shared network", async t => {
   const app = express();
