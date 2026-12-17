@@ -12,7 +12,8 @@
     "prestart": "node moderation/postinstall.js --if-missing",
     "start": "node --optimize-for-size --max-semi-space-size=3 src/server.js",
     "check": "node --check src/server.js",
-    "postinstall": "node moderation/postinstall.js",
+    "postinstall": "node moderation/postinstall.js && node spotify/postinstall.js",
+    "spotify:setup": "sh spotify/install.sh",
     "moderation:check": ".moderation-venv/bin/python -I moderation/check.py",
     "moderation:setup": "sh moderation/install.sh",
     "media:cleanup": "node scripts/cleanup-media.js"

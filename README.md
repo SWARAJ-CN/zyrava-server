@@ -332,3 +332,18 @@ Device and visit location lookups read the bundled `geoip-lite` 2.0.3 tables in 
 - Video frames are sampled about once a second and visible text every three seconds. Brief content, quiet speech and unfamiliar languages can be missed. Automatic detections can be wrong. The admin queue is for human review and does not suspend accounts.
 - Only the sender reference, conversation reference, category, signal, source, review status and timestamps go into reports. The admin view resolves the current sender name and email. The 30-day expiry uses a MongoDB TTL index. If automatic index management is disabled, create the indexes defined in `src/models/ChatReport.js` during deployment.
 - The completion queue and feed cache are process-local. For multiple API instances use sticky routing for upload completion or a shared queue. Size the temporary disk for the allowed upload limit. The service must reach the protected media CDN and the fixed threat feed.
+
+### Public Spotify playlists and albums
+
+When a public playlist or album preview is incomplete, the music app can request
+`GET /api/music/spotify/playlist/:id` or `GET /api/music/spotify/album/:id`. Run `npm run spotify:setup`
+after installing the server locally. Render runs the same setup on install.
+It creates an isolated Python environment, uses a system Chromium if available,
+or installs Playwright's headless Chromium. Set `SPOTIFY_CHROMIUM` to choose
+another local Chromium executable. The host must support Chromium's sandbox.
+
+The worker opens only public playlists and albums without a user session, reads the
+numbered rows and returns a complete list in order. It never requests a user's
+Spotify credentials. Successful results are reused for two minutes. If the
+worker is busy or cannot confirm every row, the endpoint returns HTTP 204 so
+the music app can use its other public sources.

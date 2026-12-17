@@ -9,3 +9,5 @@ node_modules
 .moderation-venv/
 .moderation-cache/
 __pycache__/
+
+.spotify-venv/
