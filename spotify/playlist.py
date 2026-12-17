@@ -29,10 +29,12 @@ grid => {
     const artists = Array.from(cell.querySelectorAll('a[href*="/artist/"], a[href*="/show/"]'),
       a => a.textContent.trim()).filter(Boolean);
     const duration = row.innerText.trim().match(/(?:^|\s)(\d+):(\d{2})$/);
+    const image = cell.querySelector('img')?.src;
     rows.push({
       position: Number(row.getAttribute('aria-rowindex')) - 2,
       uri: item ? 'spotify:' + item[1] + ':' + item[2] : '',
       title: title.slice(0, 300), artist: artists.join(', ').slice(0, 300),
+      ...(image?.startsWith('https://') && image.length <= 500 ? {image} : {}),
       duration: duration ? Number(duration[1]) * 60 + Number(duration[2]) : 0,
     });
   }
@@ -47,7 +49,12 @@ def public_resource(route):
     host = url.hostname or ""
     allowed = any(host == domain or host.endswith("." + domain)
                   for domain in ("spotify.com", "scdn.co", "spotifycdn.com", "spotifycdn.net"))
-    if url.scheme == "https" and allowed and request.resource_type not in ("font", "media", "image"):
+    # Spotify removes failed images from its grid. Keep their source URLs
+    # visible for the reader without downloading the cover files here.
+    if url.scheme == "https" and allowed and request.resource_type == "image":
+        route.fulfill(content_type="image/svg+xml",
+                      body='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+    elif url.scheme == "https" and allowed and request.resource_type not in ("font", "media"):
         route.continue_()
     else:
         route.abort()
