@@ -23,8 +23,10 @@ pyclipper==1.4.0
 pyyaml==6.0.4
 rapidocr-onnxruntime==1.4.4
 shapely==2.2.0
+tesserocr==2.13.0
 six==1.17.0
 tokenizers==0.23.3
 tqdm==4.70.1
 truststore==0.10.5
 typing-extensions==4.16.0
+yt-dlp==2026.11.23

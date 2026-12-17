@@ -303,6 +303,43 @@ The server sends encrypted notifications for chat activity and listening reminde
 
 Set the same server-only `SIGNIN_IP_SECRET` in the Vercel music app and the Render API, then redeploy both. Generate a value with `openssl rand -hex 32`. The app signs the visitor IP supplied by Vercel on login, registration and session refresh. The API verifies it before recording the session. Other deployments continue to use Express's configured client IP. Existing private-IP records have no geographic estimate. The admin uses the bundled GeoIP database and loads the OpenStreetMap preview only when coordinates are available.
 
+## Image and voice search
+
+The music app posts an image or short microphone sample to its own `/api/music/identify` route. That route sends the sample to this server at `/api/music/recognize/:mode`. Set `NEXT_PUBLIC_API_URL` on the music app to the account API origin.
+
+The on-demand worker in `music-search/recognize.py` uses the managed Python environment described below. The installer verifies the [Tesseract fast models](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd) against pinned checksums. Image search detects the writing system locally and loads the corresponding OCR models alongside English. RapidOCR handles Latin and Chinese text and serves as a fallback when detection is inconclusive. The language selector can override detection for a short or mixed-language image. Spoken search uses the local Whisper Tiny model. Nearby music uses PyAV to decode browser recordings, then the music app server sends an audio fingerprint to Shazam.
+
+Small screenshots are enlarged and sharpened before reading. On desktop playlists the reader checks the title and artist column separately from album names and dates. The app shows detected rows in order and queues only verified recordings. For a grid of up to nine square covers the reader checks each tile separately. The music app looks up the titles, fetches public catalogue thumbnails and sends them with the corresponding cropped thumbnails to `/api/music/recognize/artwork`. The worker checks for matching visual features using OpenCV, including a direct comparison of visible artwork when the final row is clipped. The catalogue only receives text queries and requests for its own artwork.
+
+For movie cards, the worker separates prominent titles from credits and reports any language and release year it can read. The app checks for a film album and groups its playable tracks under the movie title. It uses composer credits only to find candidate albums for visual verification. An unreadable poster or conflicting movie matches may yield no soundtrack.
+
+For music video thumbnails, the worker reads the original colors, ignores view counters and joins adjacent title words in reading order. The app checks the title and nearby singer credits against catalogue recordings. If the credits are unclear, it compares the thumbnail with the artwork for matching titles.
+
+For stylized covers and custom song posters, the worker straightens prominent text, checks high-contrast readings across color channels and keeps stacked words together. It also reads small, angled artist credits. When a damaged letter suggests a different spelling, the app can use the printed artist to find candidates. A spelling correction alone cannot confirm a single without a matching cover.
+
+Nearby music recognition normalizes quiet recordings, reduces steady background noise and preserves beats, instruments and vocals. It operates independently of speech transcription. If the full clip has no match, the music app checks fingerprints of overlapping excerpts from the beginning and end of sufficiently long clips. Conflicting identifications are discarded.
+
+The worker reads media from standard input, writes its result to standard output and exits. It accepts one request at a time. Images are limited to 4 MiB and 16 megapixels. Audio is limited to 1 MiB and 16 seconds. The browser records up to 12 seconds of music or 8 seconds of speech. Microphone capture requires HTTPS or localhost.
+
+## YouTube link search
+
+The music app sends an 11-character public video ID as `application/octet-stream`
+to `POST /api/music/recognize/youtube`. The worker uses yt-dlp without cookies
+and reads at most 1.5 MiB per audio stream attempt from YouTube's media CDN.
+It analyzes up to the first 96 seconds. Private videos, live streams and
+recordings with long spoken introductions may have no usable sample.
+
+The managed setup installs the pinned [YAMNet ONNX model](https://huggingface.co/zeropointnine/yamnet-onnx/tree/ac2ca3bd45d12ec1f19f1144205ea529b4e9dedf)
+and verifies its SHA-256 digest. YAMNet scores music, singing and speech on
+the CPU. Two separate 12-second excerpts are fingerprinted in memory when
+available. If the top results disagree but a candidate follows the same
+timeline, a third section must confirm the recording.
+Shazam receives fingerprints. The API returns recording metadata, HTTP 204
+for no match or HTTP 409 for conflicting recordings. It never serves or
+saves the audio. Run `npm ci` and `npm run moderation:setup` to update an
+existing local installation. The deployed server needs outbound HTTPS to
+YouTube, its media CDN and Shazam.
+
 ## Chat safety
 
 For Render, use the backend repository root, `npm ci` with install scripts enabled, and `npm start`. Include `.python-version` in the deployment. It selects the latest Python 3.12 patch. Render's built-in `RENDER` flag triggers installation and an offline test of Node, Python, OCR, images, audio, and video. To see the test output in the build log, use `npm ci --foreground-scripts`. No new environment variables are required.
