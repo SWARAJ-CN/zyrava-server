@@ -5,7 +5,7 @@ import { historyLimiter } from "../middleware/rateLimit.js";
 import { validate } from "../middleware/validate.js";
 import {
   createPlaylistSchema,
-  deletePlaylistSchema,
+  playlistKeySchema,
   likesSchema,
   playlistSongsSchema,
   removePlaylistSongSchema,
@@ -39,8 +39,14 @@ libraryRoutes.post(
 libraryRoutes.post(
   "/playlist/delete",
   verifyCsrf,
-  validate(deletePlaylistSchema),
+  validate(playlistKeySchema),
   libraryController.deletePlaylist
+);
+libraryRoutes.post(
+  "/playlist/share",
+  verifyCsrf,
+  validate(playlistKeySchema),
+  libraryController.sharePlaylist
 );
 libraryRoutes.post(
   "/playlist/songs",

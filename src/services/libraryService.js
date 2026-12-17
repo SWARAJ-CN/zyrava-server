@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { LikedSong } from "../models/LikedSong.js";
 import { Playlist } from "../models/Playlist.js";
@@ -115,6 +116,62 @@ export async function createPlaylist(userId, key, name) {
 export async function deletePlaylist(userId, key) {
   const removed = await Playlist.deleteOne({ user: userId, key });
   if (!removed.deletedCount) throw new AppError(404, NOT_FOUND);
+}
+
+// Library fields come from the client. Exclude local files, private URLs and
+// off-site links when building a public, playable copy.
+function catalogueUrl(value) {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port ||
+        !/^(?:[a-z0-9-]+\.)*saavncdn\.com$/.test(url.hostname)) return "";
+    return "https://" + url.hostname + url.pathname;
+  } catch {
+    return "";
+  }
+}
+
+function publicSongs(playlist) {
+  return playlist.songs.flatMap(song => {
+    const streamUrl = catalogueUrl(song.streamUrl);
+    if (!streamUrl || !/^[\w-]{1,64}$/.test(song.id)) return [];
+    return [{
+      ...toSong(song), pageUrl: "", streamUrl,
+      image: catalogueUrl(song.image), imageLarge: catalogueUrl(song.imageLarge),
+    }];
+  });
+}
+
+export async function sharePlaylist(userId, key) {
+  const playlist = await Playlist.findOne({ user: userId, key }).select("+shareToken +sharedSongIds").lean();
+  if (!playlist) throw new AppError(404, NOT_FOUND);
+  const ids = publicSongs(playlist).map(song => song.id);
+  if (!ids.length) throw new AppError(422, "This playlist has no shareable tracks.");
+  if (playlist.shareToken && JSON.stringify(ids) === JSON.stringify(playlist.sharedSongIds)) {
+    return "shared-" + playlist.shareToken;
+  }
+  // Re-sharing an edited list issues a new link, so previous recipients
+  // never gain access to new tracks through their old link.
+  const token = randomBytes(24).toString("base64url");
+  const result = await Playlist.updateOne(
+    { _id: playlist._id, user: userId, shareToken: playlist.shareToken ?? null },
+    { $set: { shareToken: token, sharedSongIds: ids } }
+  );
+  if (!result.matchedCount) throw new AppError(409, "The playlist changed. Try sharing it again.");
+  return "shared-" + token;
+}
+
+export async function readSharedPlaylist(token) {
+  if (typeof token !== "string" || !/^[\w-]{32}$/.test(token)) throw new AppError(404, NOT_FOUND);
+  const playlist = await Playlist.findOne({ shareToken: token }).select("name songs +sharedSongIds").lean();
+  if (!playlist) throw new AppError(404, NOT_FOUND);
+  const included = new Set(playlist.sharedSongIds);
+  const songs = publicSongs(playlist).filter(song => included.has(song.id));
+  return {
+    id: "shared-" + token, title: playlist.name, songs, songCount: songs.length,
+    image: songs[0]?.imageLarge || songs[0]?.image || "", language: "", pageUrl: "",
+  };
 }
 
 /** Appends in the order given, skipping whatever the list already holds. */

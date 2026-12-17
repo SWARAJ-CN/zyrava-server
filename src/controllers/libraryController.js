@@ -3,7 +3,7 @@ import * as libraryService from "../services/libraryService.js";
 import { emitToUser } from "../realtime/rooms.js";
 
 /**
- * Every handler is scoped to `req.userId`, taken from the verified access
+ * Library handlers are scoped to `req.userId`, taken from the verified access
  * token — an account can only ever read or write its own library.
  *
  * Each write ends with a `library:changed` push to the same account's live
@@ -42,6 +42,17 @@ export const deletePlaylist = asyncHandler(async (req, res) => {
   await libraryService.deletePlaylist(req.userId, req.valid.body.key);
   notify(req.userId, "playlist:delete");
   res.status(204).end();
+});
+
+export const sharePlaylist = asyncHandler(async (req, res) => {
+  const id = await libraryService.sharePlaylist(req.userId, req.valid.body.key);
+  res.set("Cache-Control", "no-store").json({ id });
+});
+
+// Only this read is public. Library keys are never accepted as share tokens.
+export const readSharedPlaylist = asyncHandler(async (req, res) => {
+  const playlist = await libraryService.readSharedPlaylist(req.params.token);
+  res.set("Cache-Control", "no-store").json({ playlist });
 });
 
 export const addSongs = asyncHandler(async (req, res) => {

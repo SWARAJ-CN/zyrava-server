@@ -65,7 +65,7 @@ export const createPlaylistSchema = envelope(
   z.object({ key: keySchema, name: nameSchema }).strict()
 );
 
-export const deletePlaylistSchema = envelope(z.object({ key: keySchema }).strict());
+export const playlistKeySchema = envelope(z.object({ key: keySchema }).strict());
 
 export const playlistSongsSchema = envelope(
   z.object({ key: keySchema, songs: songsSchema }).strict()
