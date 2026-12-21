@@ -90,6 +90,8 @@ test("1,100 simultaneous joins use one visibility read and one broadcast, with h
   const hidden = ids[0];
   const lookups = [];
   const bus = new EventEmitter();
+  const recipient = id(1200);
+  bus.to = t.mock.fn(() => ({ emit() {} }));
   setIo(bus);
   t.after(() => {
     setIo(null);
@@ -100,6 +102,7 @@ test("1,100 simultaneous joins use one visibility read and one broadcast, with h
     lookups.push(filter);
     return query(filter._id.$in.filter(key => key !== hidden).map(_id => ({ _id })));
   });
+  t.mock.method(User, "exists", async () => ({ _id: recipient }));
   const pushes = t.mock.method(PushDevice, "find", () => ({ lean: () => ({ cursor: () => [] }) }));
   const updates = t.mock.fn();
   bus.on("presence:update", updates);
@@ -129,6 +132,8 @@ test("1,100 simultaneous joins use one visibility read and one broadcast, with h
   assert.equal(offline.left[ids[1]], at.toISOString());
   assert.equal(updates.mock.callCount(), 0);
   assert.equal(pushes.mock.callCount(), 1);
+  assert.equal(pushes.mock.calls[0].arguments[0].user, recipient);
+  assert.deepEqual(bus.to.mock.calls.map(call => call.arguments), [["user:" + recipient]]);
   const normal = once(bus, "presence:update", { signal: AbortSignal.timeout(3000) });
   presenceChanged(ids[1], at);
   assert.deepEqual((await normal)[0], { userId: ids[1], online: false, lastSeenAt: at.toISOString() });

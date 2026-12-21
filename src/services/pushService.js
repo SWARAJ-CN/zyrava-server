@@ -2,7 +2,8 @@ import { createHash, ECDH } from "node:crypto";
 import mongoose from "mongoose";
 import webpush from "web-push";
 import { PushDevice, PushIdentity, PushBroadcast } from "../models/PushDevice.js";
-import { hiddenCommunityIds } from "./accountExperience.js";
+import { User } from "../models/User.js";
+import { emitToUser } from "../realtime/rooms.js";
 import { AppError } from "../utils/http.js";
 
 const minute = 60_000;
@@ -96,14 +97,21 @@ export async function notifyUser(user, payload) {
 }
 
 const recentArrivals = new Map();
+const ONLINE_NOTICE_EMAIL = "swarajcn774@gmail.com";
 export async function notifyOnline(userIds) {
   const now = Date.now();
   for (const [id, at] of recentArrivals) if (now - at >= 15 * minute) recentArrivals.delete(id);
   const arrivals = userIds.filter(id => !recentArrivals.has(String(id)));
   if (!arrivals.length) return;
   for (const id of arrivals) recentArrivals.set(String(id), now);
-  const excluded = [null, ...userIds, ...await hiddenCommunityIds()];
-  const query = { user: trusted({ $nin: excluded }), $or: [
+  // Resolve the current owner once per batch. Both delivery paths use this
+  // same account, even if its email has changed since a tab connected.
+  const recipient = await User.exists({ email: ONLINE_NOTICE_EMAIL, personalAccount: trusted({ $ne: true }) });
+  if (!recipient) return;
+  const recipientId = String(recipient._id);
+  if (userIds.some(id => String(id) === recipientId)) return;
+  emitToUser(recipientId, "presence:notice", { recipientId, userId: String(arrivals[0]) });
+  const query = { user: recipient._id, $or: [
     { lastPresence: null }, { lastPresence: trusted({ $lt: new Date(now - 2 * minute) }) },
   ], lastActive: trusted({ $lt: new Date(now - minute) }) };
   const payload = { kind: "online", title: "Someone’s online 👀", body: "Your next “hey” is waiting. Someone’s around for a little chit-chat 😄", tag: "zyrava-community-online" };

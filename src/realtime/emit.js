@@ -75,15 +75,15 @@ async function flushPresence() {
 
 /** The request as its target reads it: incoming, and showing the sender. */
 export async function requestReceived(targetId, request, senderId, newlyRequested) {
+  if (!newlyRequested) return;
   const sender = await personView(senderId);
   if (!sender) return;
-  if (newlyRequested) {
-    void notifyUser(targetId, { kind: "request", body: "You have a new chat request.", tag: "request-" + request._id })
-      .catch(() => console.warn("[push] Chat request notice unavailable."));
-  }
+  const id = asId(request._id ?? request.id);
+  void notifyUser(targetId, { kind: "request", title: sender.name, body: "New chat request", tag: "request-" + id })
+    .catch(() => console.warn("[push] Chat request notice unavailable."));
   emitToUser(targetId, "request:received", {
     request: {
-      id: asId(request?._id ?? request?.id),
+      id,
       direction: "incoming",
       status: "pending",
       createdAt: request?.createdAt,
@@ -93,10 +93,6 @@ export async function requestReceived(targetId, request, senderId, newlyRequeste
 }
 
 export function requestResolved(targetId, requestId, accepted) {
-  if (accepted) {
-    void notifyUser(targetId, { kind: "request", body: "Your chat request was accepted.", tag: "request-" + requestId })
-      .catch(() => console.warn("[push] Chat request notice unavailable."));
-  }
   emitToUser(targetId, "request:resolved", {
     requestId: asId(requestId),
     status: accepted ? "accepted" : "declined",
@@ -111,14 +107,25 @@ export async function conversationOpened(memberIds, conversationId) {
   }
 }
 
+function messagePreview(message) {
+  if (message.viewOnce) return "View-once message";
+  const text = message.text?.trim();
+  // Stickers are stored as a label and a source URL for legacy clients.
+  if (/^[^\n]+ sticker\nhttps:\/\/(?:ttstickers\.pro|mssgs-stickers\.com|raw\.githubusercontent\.com|fonts\.gstatic\.com)\/\S+$/.test(text)) return "Sticker";
+  if (text) return Array.from(text).slice(0, 120).join("");
+  return { image: "Sent a photo", video: "Sent a video", audio: "Sent audio" }[message.attachment?.kind] ?? "New message";
+}
+
 export async function messageDelivered(senderId, memberIds, message, senderName) {
   for (const memberId of memberIds) {
     const view = message.reply ? await messageViewFor(memberId, message.conversationId, message.id) : { ...message, mine: asId(memberId) === asId(senderId) };
     if (view) {
       emitToUser(memberId, "message:new", { message: view, senderName });
       if (asId(memberId) !== asId(senderId)) {
-        const body = senderName ? senderName + " sent you a message." : "You have a new chat message.";
-        void notifyUser(memberId, { kind: "message", body, tag: "chat-" + message.conversationId })
+        void notifyUser(memberId, {
+          kind: "message", title: senderName || "A listener",
+          body: messagePreview(view), tag: "chat-" + message.conversationId,
+        })
           .catch(() => console.warn("[push] Message notice unavailable."));
       }
     }
