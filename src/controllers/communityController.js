@@ -90,7 +90,7 @@ export const sendMessage = asyncHandler(async (req, res) => {
   const result = await community.sendMessage(req.userId, conversationId, text, clientId, attachmentId, replyTo, viewOnce);
 
   if (!result.duplicate) {
-    await push.messageDelivered(req.userId, result.memberIds, result.message);
+    await push.messageDelivered(req.userId, result.memberIds, result.message, result.senderName);
     await push.conversationUpdated(result.memberIds, result.conversationId);
   }
 

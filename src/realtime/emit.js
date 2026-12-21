@@ -111,13 +111,14 @@ export async function conversationOpened(memberIds, conversationId) {
   }
 }
 
-export async function messageDelivered(senderId, memberIds, message) {
+export async function messageDelivered(senderId, memberIds, message, senderName) {
   for (const memberId of memberIds) {
     const view = message.reply ? await messageViewFor(memberId, message.conversationId, message.id) : { ...message, mine: asId(memberId) === asId(senderId) };
     if (view) {
-      emitToUser(memberId, "message:new", { message: view });
+      emitToUser(memberId, "message:new", { message: view, senderName });
       if (asId(memberId) !== asId(senderId)) {
-        void notifyUser(memberId, { kind: "message", body: "You have a new chat message.", tag: "chat-" + message.conversationId })
+        const body = senderName ? senderName + " sent you a message." : "You have a new chat message.";
+        void notifyUser(memberId, { kind: "message", body, tag: "chat-" + message.conversationId })
           .catch(() => console.warn("[push] Message notice unavailable."));
       }
     }

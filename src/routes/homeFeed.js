@@ -48,7 +48,7 @@ homeFeed.get(
     ]);
     const round =
       prompt?.enabled &&
-      !(await ListenerFeedback.exists({ _id: prompt.round + ":" + req.userId }))
+      !(await ListenerFeedback.exists({ user: req.userId }))
         ? prompt.round
         : null;
     const share = sharePrompt?.enabled
@@ -152,12 +152,12 @@ homeFeed.post(
     if (!(await FeedbackPrompt.exists({ _id: "home", enabled: true, round })))
       throw new AppError(409, "This feedback request has ended.");
     try {
-      await ListenerFeedback.create({
-        _id: round + ":" + req.userId,
-        user: req.userId,
-        rating,
-        message,
-      });
+      // Match older round-based IDs too. The stable ID protects concurrent first submissions.
+      await ListenerFeedback.updateOne(
+        { user: req.userId },
+        { $setOnInsert: { _id: req.userId, rating, message } },
+        { upsert: true },
+      );
     } catch (err) {
       if (err.code !== 11000) throw err;
     }

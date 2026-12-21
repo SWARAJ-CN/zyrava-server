@@ -13,6 +13,7 @@ function requestBudget(req) {
   const path = req.path.toLowerCase();
   if (/^\/api\/music\/recognize(?:\/|$)/.test(path)) return "recognition:" + readSessionIp(req);
   if (/^\/api\/appearance\/?$/.test(path)) return "appearance:" + readSessionIp(req);
+  if (/^\/api\/visits\/regional-mix\/?$/.test(path)) return "regional-mix:" + readSessionIp(req);
 
   // Many listeners share a reverse proxy. Only a verified token selects
   // a per-account counter. Login, reset and other public guards stay IP based.

@@ -83,6 +83,7 @@ test('delete for everyone is sender-only and removes text, media, reactions and 
 test('replies are scoped to the same thread and do not expose hidden or deleted messages',async t=>{
  const {row}=fixture(t);
  const sent=await sendMessage(peer,thread,'A reply','reply-1',null,id);assert.equal(sent.message.reply.text,'Original');
+ assert.equal(sent.senderName,'B');
  row.conversation=other;await assert.rejects(sendMessage(peer,thread,'Wrong thread','reply-2',null,id),/no longer available/);
  row.conversation=thread;row.hiddenFor=[peer];await assert.rejects(sendMessage(peer,thread,'Hidden','reply-3',null,id),/no longer available/);
  row.hiddenFor=[];row.deletedAt=new Date();const history=await listMessages(peer,thread);assert.equal(history.find(item=>item.reply)?.reply.deleted,true);

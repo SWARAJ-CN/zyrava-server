@@ -1,4 +1,8 @@
 import { adminEnv } from "../env.js";
+import { RegionalMix } from "../../models/Visit.js";
+// Fixed map frames [west, south, east, north] from Natural Earth 1:50m map units
+// and the web app's india-music-regions.json. Some frames focus on the mainland.
+import regions from "../../data/musicRegions.json" with { type: "json" };
 import { visits } from "../lib/collections.js";
 import { withCache } from "../lib/cache.js";
 import { fillDaily, resolveRange } from "../lib/dates.js";
@@ -49,6 +53,7 @@ export async function getAudience(rangeValue) {
       mediumRows,
       campaignRows,
       countryRows,
+      mixRows,
       regionRows,
       cityRows,
       referrerRows,
@@ -87,6 +92,11 @@ export async function getAudience(rangeValue) {
       groupCounts(visits(), { ...match, medium: { $nin: [null, ""] } }, "$medium", 10),
       groupCounts(visits(), { ...match, campaign: { $nin: [null, ""] } }, "$campaign", 12),
       groupWithVisitors(match, { $ifNull: ["$country", "Unknown"] }, 15),
+      RegionalMix.aggregate([
+        { $match: { day: { $gte: range.start } } },
+        { $group: { _id: "$code", count: { $sum: "$count" } } },
+        { $sort: { count: -1, _id: 1 } },
+      ]),
       visits()
         .aggregate([
           { $match: { ...match, region: { $nin: [null, ""] } } },
@@ -141,6 +151,9 @@ export async function getAudience(rangeValue) {
         name: row.name === "Unknown" ? "Unknown" : countryName(row.name) ?? row.name,
         count: row.count,
         visitors: row.visitors,
+      })),
+      regionalMixes: mixRows.map(({ _id: code, count }) => ({
+        code, count, name: regions[code]?.name ?? countryName(code), bounds: regions[code]?.bounds,
       })),
       regions: regionRows.map((row) => ({
         region: row._id.region,

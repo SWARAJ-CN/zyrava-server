@@ -108,6 +108,7 @@ async function assertMember(conversation, userId) {
   if (visible.size !== conversation.members.length) {
     throw new AppError(404, "That conversation no longer exists.");
   }
+  return visible;
 }
 
 async function conversationSummary(conversation, viewerId, otherUser, unread = 0, latest) {
@@ -419,7 +420,7 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
   }
 
   const conversation = await conversationMembers(conversationId);
-  await assertMember(conversation, viewerId);
+  const members = await assertMember(conversation, viewerId);
 
   assertChatWritable(conversation);
 
@@ -482,6 +483,7 @@ export async function sendMessage(viewerId, conversationId, text, clientId = "",
   const item = messageItem(message, viewerId, replyView(reply));
   return {
     message: item,
+    senderName: person(members.get(asId(viewerId))).name,
     raw: {
       id: asId(message._id),
       conversationId: asId(message.conversation),

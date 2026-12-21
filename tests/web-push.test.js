@@ -3,13 +3,35 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import webpush from "web-push";
 import { deliver, TEST_BODY, validEndpoint, validKeys } from "../src/services/pushService.js";
-import { PushDevice } from "../src/models/PushDevice.js";
+import { PushDevice, PushIdentity } from "../src/models/PushDevice.js";
+import { messageDelivered, requestResolved } from "../src/realtime/emit.js";
+import { setIo } from "../src/realtime/rooms.js";
 
 const keyPair = webpush.generateVAPIDKeys();
 const device = {
   _id: "fixture", user: "listener", endpoint: "https://fcm.googleapis.com/fcm/send/fixture",
   keys: { p256dh: webpush.generateVAPIDKeys().publicKey, auth: randomBytes(16).toString("base64url") },
 };
+
+test("only the recipient gets a named message alert, even before the thread loads", async t => {
+  const events = [], pushes = [];
+  setIo({ to: room => ({ emit: (event, payload) => events.push({ room, event, payload }) }) });
+  t.after(() => setIo(null));
+  const devices = t.mock.method(PushDevice, "find", () => ({ lean: async () => [device] }));
+  t.mock.method(PushIdentity, "findById", () => ({ lean: async () => keyPair }));
+  t.mock.method(webpush, "sendNotification", async (_, data) => pushes.push(JSON.parse(data)));
+  await messageDelivered("sender", ["sender", "listener"], {
+    id: "one", conversationId: "thread", text: "Private preview",
+  }, "Anu");
+  requestResolved("listener", "invite", true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(events.find(e => e.room === "user:listener" && e.event === "message:new").payload.senderName, "Anu");
+  assert.deepEqual(devices.mock.calls.map(call => call.arguments[0].user), ["listener", "listener"]);
+  assert.deepEqual(pushes.find(p => p.kind === "message"), {
+    kind: "message", title: "ZYRAVA", body: "Anu sent you a message.", tag: "chat-thread",
+  });
+  assert.equal(pushes.find(p => p.kind === "request").body, "Your chat request was accepted.");
+});
 
 test("only browser push providers and valid subscription keys may be registered", () => {
   assert(validEndpoint(device.endpoint));

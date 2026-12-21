@@ -16,7 +16,7 @@ export const SharePrompt = mongoose.model("SharePrompt", new Schema({
 }));
 
 export const ListenerFeedback = mongoose.model("ListenerFeedback", new Schema({
-  _id: String, // One submission per listener and feedback round.
+  _id: String, // Listener ID for new reviews. Older IDs include the round.
   user: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   rating: Number,
   message: String,

@@ -1,7 +1,12 @@
 import { z } from "zod";
+import regions from "../data/musicRegions.json" with { type: "json" };
 
 const envelope = (body) =>
   z.object({ body, query: z.object({}).strict(), params: z.object({}).strict() }).strict();
+
+export const regionalMixSchema = envelope(z.object({
+  code: z.string().refine(code => Object.hasOwn(regions, code)),
+}).strict());
 
 /**
  * The three fields a browser can honestly offer at the moment of arrival. The

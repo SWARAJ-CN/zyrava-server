@@ -1,4 +1,5 @@
 import { ListenerFeedback, AdView } from "../models/HomeEngagement.js";
+import { RegionalMix } from "../models/Visit.js";
 import { PushDevice } from "../models/PushDevice.js";
 import mongoose from "mongoose";
 import { AppearanceSettings } from "../models/AppearanceSettings.js";
@@ -56,6 +57,7 @@ export async function connectDb() {
       User.init(),
       AdView.init(),
       ListenerFeedback.init(),
+      RegionalMix.init(),
       PushDevice.init(),
       Customization.init(),
       CustomizationPurchase.init(),

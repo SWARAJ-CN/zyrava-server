@@ -32,3 +32,11 @@ visitSchema.index({ createdAt: -1 });
 visitSchema.index({ source: 1, createdAt: -1 });
 
 export const Visit = mongoose.model("Visit", visitSchema, "visits");
+
+// One counter per UTC day and regional catalogue, independent of visits and accounts.
+export const RegionalMix = mongoose.model("RegionalMix", new mongoose.Schema({
+  _id: String,
+  day: { type: Date, required: true, index: { expires: "365d" } },
+  code: { type: String, required: true },
+  count: Number,
+}, { versionKey: false }), "regional_mixes");
