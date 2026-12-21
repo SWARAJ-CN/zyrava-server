@@ -61,6 +61,12 @@ export const likesSchema = envelope(z.object({ songs: songsSchema }).strict());
 
 export const unlikeSchema = envelope(z.object({ songId: songIdSchema }).strict());
 
+export const moveLikeSchema = envelope(z.object({
+  songId: songIdSchema,
+  targetId: songIdSchema,
+  position: z.enum(["before", "after"]),
+}).strict().refine(({ songId, targetId }) => songId !== targetId));
+
 export const createPlaylistSchema = envelope(
   z.object({ key: keySchema, name: nameSchema }).strict()
 );

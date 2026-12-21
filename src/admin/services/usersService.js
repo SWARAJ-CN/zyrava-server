@@ -1,4 +1,5 @@
 import { ListenerFeedback } from "../../models/HomeEngagement.js";
+import { LikedSongOrder } from "../../models/LikedSong.js";
 import { LinkSearch } from "../../models/LinkSearch.js";
 import { PushDevice } from "../../models/PushDevice.js";
 import { PasswordReset } from "../../models/PasswordReset.js";
@@ -343,6 +344,7 @@ export async function deleteUser(id, confirm) {
   const [sessionResult, likeResult, playlistResult, eventResult, knownResult] = await Promise.all([
     sessions().deleteMany({ user: uid }),
     likedSongs().deleteMany({ user: uid }),
+    LikedSongOrder.deleteOne({ _id: uid }),
     playlists().deleteMany({ user: uid }),
     historyEvents().deleteMany({ user: uid }),
     knownSongs().deleteMany({ user: uid }),

@@ -23,3 +23,10 @@ const likedSongSchema = new mongoose.Schema(
 likedSongSchema.index({ user: 1, songId: 1 }, { unique: true });
 
 export const LikedSong = mongoose.model("LikedSong", likedSongSchema, "liked_songs");
+
+// One atomic ordering per account. Referencing like rows means a re-liked song
+// gets a fresh position at the top, even if its previous row was in the order.
+export const LikedSongOrder = mongoose.model("LikedSongOrder", new mongoose.Schema({
+  _id: mongoose.Schema.Types.ObjectId,
+  rows: [mongoose.Schema.Types.ObjectId],
+}, { optimisticConcurrency: true }), "liked_song_orders");

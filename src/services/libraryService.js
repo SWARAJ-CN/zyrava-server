@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
-import { LikedSong } from "../models/LikedSong.js";
+import { LikedSong, LikedSongOrder } from "../models/LikedSong.js";
 import { Playlist } from "../models/Playlist.js";
 import { AppError } from "../utils/http.js";
 import {
@@ -42,16 +42,51 @@ function toPlaylist(playlist) {
   };
 }
 
+function orderedLikes(liked, order) {
+  if (!order?.rows.length) return liked;
+  const rank = new Map(order.rows.map((id, index) => [String(id), index]));
+  // Stable sort keeps new likes ahead of the custom order, newest first.
+  return liked.sort((a, b) => (rank.get(String(a._id)) ?? -1) - (rank.get(String(b._id)) ?? -1));
+}
+
 export async function readLibrary(userId) {
-  const [liked, playlists] = await Promise.all([
+  const [liked, order, playlists] = await Promise.all([
     LikedSong.find({ user: userId }).sort(RECENT).lean(),
+    LikedSongOrder.findById(userId).lean(),
     Playlist.find({ user: userId }).sort(RECENT).lean(),
   ]);
 
   return {
-    liked: liked.map((row) => toSong(row.song)),
+    liked: orderedLikes(liked, order).map((row) => toSong(row.song)),
     playlists: playlists.map(toPlaylist),
   };
+}
+
+export async function moveLike(userId, { songId, targetId, position }) {
+  // Reapply a relative move if another tab saved an order at the same time.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [liked, saved] = await Promise.all([
+      LikedSong.find({ user: userId }).select("songId").sort(RECENT).lean(),
+      LikedSongOrder.findById(userId),
+    ]);
+    const rows = orderedLikes(liked, saved);
+    const from = rows.findIndex(row => row.songId === songId);
+    const target = rows.findIndex(row => row.songId === targetId);
+    if (from < 0 || target < 0) throw new AppError(409, "Your liked songs have changed. Refresh and try again.");
+    const to = target + Number(position === "after") - Number(from < target);
+    if (from === to) return;
+    const [moved] = rows.splice(from, 1);
+    rows.splice(to, 0, moved);
+    const order = saved ?? new LikedSongOrder({ _id: userId });
+    order.rows = rows.map(row => row._id);
+    try {
+      await order.save();
+      return;
+    } catch (error) {
+      if (!duplicate(error) && !(error instanceof mongoose.Error.VersionError)) throw error;
+    }
+  }
+  throw new AppError(409, "Your liked songs have changed. Refresh and try again.");
 }
 
 /**

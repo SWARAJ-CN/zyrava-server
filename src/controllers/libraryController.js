@@ -31,6 +31,12 @@ export const unlike = asyncHandler(async (req, res) => {
   res.status(204).end();
 });
 
+export const moveLike = asyncHandler(async (req, res) => {
+  await libraryService.moveLike(req.userId, req.valid.body);
+  notify(req.userId, "likes:move");
+  res.status(204).end();
+});
+
 export const createPlaylist = asyncHandler(async (req, res) => {
   const { key, name } = req.valid.body;
   const playlist = await libraryService.createPlaylist(req.userId, key, name);

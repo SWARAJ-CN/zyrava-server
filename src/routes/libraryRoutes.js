@@ -7,6 +7,7 @@ import {
   createPlaylistSchema,
   playlistKeySchema,
   likesSchema,
+  moveLikeSchema,
   playlistSongsSchema,
   removePlaylistSongSchema,
   unlikeSchema,
@@ -29,6 +30,7 @@ libraryRoutes.get("/", libraryController.read);
 // Writes stay POST-only with the verb in the path: the API's CORS allowlist and
 // the SPA client both speak GET/POST, so no preflight widening is needed.
 libraryRoutes.post("/likes", verifyCsrf, validate(likesSchema), libraryController.like);
+libraryRoutes.post("/likes/move", verifyCsrf, validate(moveLikeSchema), libraryController.moveLike);
 libraryRoutes.post("/unlike", verifyCsrf, validate(unlikeSchema), libraryController.unlike);
 libraryRoutes.post(
   "/playlist",
