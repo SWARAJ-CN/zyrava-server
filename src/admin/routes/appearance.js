@@ -24,7 +24,10 @@ appearanceAdminRoutes.post(
       body: z.object({
         vimithaThemeEnabled: z.boolean().optional(),
         showXmasUi: z.boolean().optional(),
-      }).strict().refine((body) => Object.keys(body).length > 0, "Choose an appearance setting"),
+        showNewYearUi: z.boolean().optional(),
+      }).strict()
+        .refine((body) => Object.keys(body).length > 0, "Choose an appearance setting")
+        .refine((body) => !(body.showXmasUi && body.showNewYearUi), "Choose one seasonal theme"),
       params: z.object({}).strict(),
       query: z.object({}).strict(),
     }),

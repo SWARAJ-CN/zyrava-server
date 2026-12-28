@@ -18,8 +18,7 @@ import {
 } from "../src/services/accountExperience.js";
 import { assertCustomizer } from "../src/services/customizationService.js";
 
-function fixture(t) {
-  let record = null;
+function fixture(t, record = null) {
   t.mock.method(AppearanceSettings, "findById", (id) => {
     assert.equal(id, "appearance");
     return { lean: async () => record };
@@ -30,6 +29,7 @@ function fixture(t) {
     (filter, update, options) => {
       assert.deepEqual(filter, { _id: "appearance" });
       assert.equal(options.upsert, true);
+      assert.equal(options.returnDocument, "after");
       assert.equal(options.runValidators, true);
       record = { ...record, ...update.$set, updatedAt: new Date() };
       return { lean: async () => record };
@@ -58,6 +58,18 @@ test("appearance defaults to current theme and stores the administrator's choice
       status: 403,
     });
   }
+});
+
+test("New Year takes precedence on older records and disabling it returns to standard appearance", async t => {
+  fixture(t, { showXmasUi: true, vimithaThemeEnabled: false });
+  const legacy = await readAppearance();
+  assert.equal(legacy.showNewYearUi, true);
+  assert.equal(legacy.showXmasUi, false);
+  await updateAppearance({ showNewYearUi: false }, "admin@example.com");
+  const restored = await readAppearance();
+  assert.equal(restored.showNewYearUi, false);
+  assert.equal(restored.showXmasUi, false);
+  assert.equal(restored.vimithaThemeEnabled, false);
 });
 
 test("appearance reads are public without audit details; only administrators can set a strict boolean", async (t) => {
@@ -98,6 +110,10 @@ test("appearance reads are public without audit details; only administrators can
   for (const body of [
     { sidebarBlurEnabled: false },
     { showXmasUi: "false" },
+    { showNewYearUi: "false" },
+    { showNewYearUi: 1 },
+    { showNewYearUi: null },
+    { showNewYearUi: true, showXmasUi: true },
     { vimithaThemeEnabled: "false" },
     { vimithaThemeEnabled: 0 },
     {},
@@ -127,7 +143,8 @@ test("appearance reads are public without audit details; only administrators can
     assert.equal(publicResult.headers.get("cache-control"), "no-store");
     assert.deepEqual(await publicResult.json(), {
       vimithaThemeEnabled: enabled,
-      showXmasUi: true,
+      showXmasUi: false,
+      showNewYearUi: true,
     });
     assert.equal(
       (await (await fetch(adminPath, { headers })).json()).vimithaThemeEnabled,
@@ -135,9 +152,12 @@ test("appearance reads are public without audit details; only administrators can
     );
   }
   for (const [setting, value, expected] of [
-    ["showXmasUi", false, { vimithaThemeEnabled: true, showXmasUi: false }],
-    ["vimithaThemeEnabled", false, { vimithaThemeEnabled: false, showXmasUi: false }],
-    ["showXmasUi", true, { vimithaThemeEnabled: false, showXmasUi: true }],
+    ["showNewYearUi", false, { vimithaThemeEnabled: true, showXmasUi: false, showNewYearUi: false }],
+    ["showXmasUi", true, { vimithaThemeEnabled: true, showXmasUi: true, showNewYearUi: false }],
+    ["vimithaThemeEnabled", false, { vimithaThemeEnabled: false, showXmasUi: true, showNewYearUi: false }],
+    ["showNewYearUi", true, { vimithaThemeEnabled: false, showXmasUi: false, showNewYearUi: true }],
+    ["showXmasUi", false, { vimithaThemeEnabled: false, showXmasUi: false, showNewYearUi: true }],
+    ["showXmasUi", true, { vimithaThemeEnabled: false, showXmasUi: true, showNewYearUi: false }],
   ]) {
     const response = await fetch(adminPath, {
       method: "POST", headers, body: JSON.stringify({ [setting]: value }),

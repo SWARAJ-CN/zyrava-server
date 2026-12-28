@@ -9,7 +9,7 @@ appearanceRoutes.get(
   "/",
   asyncHandler(async (req, res) => {
     res.set("Cache-Control", "no-store");
-    const { vimithaThemeEnabled, showXmasUi } = await readAppearance();
-    res.json({ vimithaThemeEnabled, showXmasUi });
+    const { vimithaThemeEnabled, showXmasUi, showNewYearUi } = await readAppearance();
+    res.json({ vimithaThemeEnabled, showXmasUi, showNewYearUi });
   }),
 );
