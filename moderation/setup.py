@@ -4,7 +4,10 @@ from importlib.util import find_spec
 import sys
 import json
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 from pathlib import Path
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 directory = Path(__file__).resolve().parent.parent / ".moderation-cache/whisper-tiny"
@@ -34,15 +37,27 @@ def install(target, digest, url):
         sys.exit(1)
     target.parent.mkdir(parents=True, exist_ok=True)
     pending = target.with_suffix(".part")
-    checksum = sha256()
-    with urlopen(url, timeout=180) as response, pending.open("wb") as file:
-        while chunk := response.read(1024 * 1024):
-            file.write(chunk)
-            checksum.update(chunk)
-    if checksum.hexdigest() != digest:
-        pending.unlink()
-        raise RuntimeError("Model integrity check failed")
-    pending.replace(target)
+    # Retry only the affected download. Never publish an unverified file.
+    for attempt in range(3):
+        try:
+            checksum = sha256()
+            with urlopen(url, timeout=180) as response, pending.open("wb") as file:
+                while chunk := response.read(1024 * 1024):
+                    file.write(chunk)
+                    checksum.update(chunk)
+            if checksum.hexdigest() != digest:
+                raise RuntimeError(f"Model integrity check failed for {target.name}")
+            pending.replace(target)
+            return
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
+            status = error.code if isinstance(error, HTTPError) else None
+            if attempt == 2 or status not in (None, 408, 429, 500, 502, 503, 504):
+                raise RuntimeError(f"Failed to download {target.name}") from error
+            reason = f"HTTP {status}" if status else type(error).__name__
+            print(f"[moderation] Retrying {target.name} after {reason}", file=sys.stderr)
+        finally:
+            pending.unlink(missing_ok=True)
+        sleep(2 ** attempt)
 
 for filename, digest in whisper.items():
     install(directory / filename, digest,

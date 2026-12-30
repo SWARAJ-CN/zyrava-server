@@ -22,6 +22,11 @@ if ! is_python312 "$python"; then
     # Render's uv wrapper or rely on the build user's home at runtime.
     uv_bin="$PWD/.moderation-cache/tools/bin/uv"
     if [ "${RENDER:-}" = true ]; then
+      # Render's Node image can limit uv to system interpreters and forbid
+      # downloads. Scope the override to this private scanner installation.
+      echo "[moderation] Preparing private Python 3.12 with uv."
+      unset UV_SYSTEM_PYTHON UV_NO_MANAGED_PYTHON
+      export UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_DOWNLOADS=automatic
       export UV_PYTHON_INSTALL_DIR="$PWD/.moderation-cache/python"
     elif uv --version >/dev/null 2>&1; then
       uv_bin=uv

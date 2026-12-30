@@ -25,6 +25,11 @@ function build(t, native) {
       *) exit 2 ;;
     esac`);
   tool("private-uv", `
+    # The host defaults previously made uv exit 2 before creating the venv.
+    test "$UV_PYTHON_DOWNLOADS" = automatic
+    test "$UV_PYTHON_PREFERENCE" = only-managed
+    test -z "\${UV_SYSTEM_PYTHON:-}"
+    test -z "\${UV_NO_MANAGED_PYTHON:-}"
     case "$1" in
       --version) exit 0 ;;
       venv)
@@ -42,7 +47,16 @@ function build(t, native) {
       "-I moderation/setup.py --check") test -f models ;;
     esac`);
   const run = (...args) => execFileSync(process.execPath, [resolve("moderation/postinstall.js"), ...args], {
-    cwd, env: { PATH: cwd + ":" + process.env.PATH, RENDER: args.length ? "false" : "true" }, timeout: 10000,
+    cwd,
+    env: {
+      PATH: cwd + ":" + process.env.PATH,
+      RENDER: args.length ? "false" : "true",
+      UV_SYSTEM_PYTHON: "true",
+      UV_PYTHON_PREFERENCE: "only-system",
+      UV_NO_MANAGED_PYTHON: "1",
+      UV_PYTHON_DOWNLOADS: "never",
+    },
+    timeout: 10000,
   });
   const present = file => existsSync(join(cwd, file));
   run();
